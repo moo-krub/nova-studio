@@ -352,12 +352,25 @@ enum UiCommand {
     InternalAdBlocked { count: Option<usize>, secret: Option<String> },
     InternalSaveOfflineHtml { title: String, html: String, secret: Option<String> },
     InternalMediaDetected { id: usize, url: String, media_type: String, title: String, page_url: String, secret: Option<String> },
+    InternalTranslateRequest { text: String, secret: Option<String> },
+    InternalTranslateResult { translated: String },
     InternalLoadState { id: usize, loading: bool },
     InternalDownloadStarted { url: String, path: String },
     InternalDownloadCompleted { url: String, path: String, success: bool },
     InternalTurboStarted { id: String, file_name: String, url: String, path: String, total_bytes: u64, mode: String },
     InternalTurboProgress { id: String, downloaded_bytes: u64, total_bytes: u64, pct: u32, speed_bps: u64, mode: String },
     InternalTurboFinished { id: String, success: bool, file_name: String, path: String, message: String },
+}
+
+fn nova_percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
 }
 
 struct Tab {
@@ -871,6 +884,7 @@ fn main() -> wry::Result<()> {
                                         | UiCommand::InternalPageExtracted { secret, .. }
                                         | UiCommand::InternalAdBlocked { secret, .. }
                                         | UiCommand::InternalMediaDetected { secret, .. }
+                                        | UiCommand::InternalTranslateRequest { secret, .. }
                                         | UiCommand::InternalSaveOfflineHtml { secret, .. } => {
                                             secret.as_deref() == Some(expected_secret.as_str())
                                         }
@@ -2068,6 +2082,44 @@ fn main() -> wry::Result<()> {
                             });
                         } else if side_panel_open {
                             push_downloads_to_panel(&panel_webview, &storage, &ai_bridge);
+                        }
+                    }
+                    UiCommand::InternalTranslateRequest { text, .. } => {
+                        let proxy_t = proxy.clone();
+                        std::thread::spawn(move || {
+                            let q = nova_percent_encode(&text);
+                            let url = format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q={q}");
+                            let translated = match ureq::get(&url).call() {
+                                Ok(mut res) => {
+                                    let body = res.body_mut().read_to_string().unwrap_or_default();
+                                    let mut translated = String::new();
+                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                                        if let Some(segments) = v.get(0).and_then(|s| s.as_array()) {
+                                            for seg in segments {
+                                                if let Some(part) = seg.get(0).and_then(|p| p.as_str()) {
+                                                    translated.push_str(part);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if translated.is_empty() {
+                                        String::from("⚠️ แปลไม่สำเร็จ (รูปแบบ response ไม่ตรง)")
+                                    } else {
+                                        translated
+                                    }
+                                }
+                                Err(e) => format!("⚠️ แปลไม่สำเร็จ: {e}"),
+                            };
+                            let _ = proxy_t.send_event(UiCommand::InternalTranslateResult { translated });
+                        });
+                    }
+                    UiCommand::InternalTranslateResult { translated } => {
+                        if let Some(t) = tabs.get(&active_tab_id) {
+                            let js = format!(
+                                "window.__novaTranslateRender && window.__novaTranslateRender({});",
+                                serde_json::to_string(&translated).unwrap_or_default()
+                            );
+                            let _ = t.webview.evaluate_script(&js);
                         }
                     }
                 }

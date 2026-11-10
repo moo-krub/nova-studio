@@ -302,32 +302,36 @@
         });
     };
 
-    window.__novaTranslateToThai = async function() {
+    window.__novaTranslateToThai = function() {
         const selected = window.getSelection().toString().trim();
         const textToTranslate = selected || document.body.innerText.replace(/\s+/g, ' ').trim().substring(0, 900);
         if (!textToTranslate) return;
+        // Translate request is executed by the Nova backend (ureq) — no page-context
+        // fetch of third-party endpoints with page-derived data
+        postInternal('InternalTranslateRequest', { text: textToTranslate });
+    };
 
-        try {
-            const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q=' + encodeURIComponent(textToTranslate);
-            const res = await fetch(url);
-            const data = await res.json();
-            const translated = data[0].map(item => item[0]).join('');
-
-            const existing = document.getElementById('__nova-translate-box');
-            if (existing) existing.remove();
-
-            const box = document.createElement('div');
-            box.id = '__nova-translate-box';
-            box.style.cssText = 'position:fixed;bottom:20px;right:20px;width:420px;max-height:320px;overflow-y:auto;background:#13131c;color:#f4f4f5;border:2px solid #6366f1;border-radius:14px;padding:16px;z-index:2147483647;box-shadow:0 15px 40px rgba(0,0,0,0.75);font-family:sans-serif;line-height:1.6;font-size:14px;';
-            box.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#818cf8;font-weight:700;">
-                    <span>🌐 คำแปลภาษาไทย (Nova Translator)</span>
-                    <button onclick="document.getElementById('__nova-translate-box').remove()" style="background:#ef4444;color:#fff;border:none;border-radius:6px;padding:2px 8px;cursor:pointer;">✕</button>
-                </div>
-                <div>${translated}</div>
-            `;
-            document.body.appendChild(box);
-        } catch (e) {}
+    window.__novaTranslateRender = function(translated) {
+        const existing = document.getElementById('__nova-translate-box');
+        if (existing) existing.remove();
+        const box = document.createElement('div');
+        box.id = '__nova-translate-box';
+        box.style.cssText = 'position:fixed;bottom:20px;right:20px;width:420px;max-height:320px;overflow-y:auto;background:#13131c;color:#f4f4f5;border:2px solid #6366f1;border-radius:14px;padding:16px;z-index:2147483647;box-shadow:0 15px 40px rgba(0,0,0,0.75);font-family:sans-serif;line-height:1.6;font-size:14px;';
+        const header = document.createElement('div');
+        header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#818cf8;font-weight:700;';
+        const label = document.createElement('span');
+        label.textContent = '🌐 คำแปลภาษาไทย (Nova Translator)';
+        const closeBtn = document.createElement('button');
+        closeBtn.textContent = '✕';
+        closeBtn.style.cssText = 'background:#ef4444;color:#fff;border:none;border-radius:6px;padding:2px 8px;cursor:pointer;';
+        closeBtn.addEventListener('click', function() { box.remove(); });
+        header.appendChild(label);
+        header.appendChild(closeBtn);
+        const body = document.createElement('div');
+        body.textContent = translated; // XSS-safe: ไม่ผ่าน innerHTML เด็ดขาด
+        box.appendChild(header);
+        box.appendChild(body);
+        document.body.appendChild(box);
     };
 
     window.__novaScrapeData = function() {

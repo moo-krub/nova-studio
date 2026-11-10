@@ -21,7 +21,7 @@ def main():
 
     # 1. Build release browser binary
     print("🔨 Step 1: Building release browser binary...")
-    res = subprocess.run(["cargo", "build", "--release", "--bin", "my_rust_browser"], shell=True)
+    res = subprocess.run(["cargo", "build", "--release", "--bin", "my_rust_browser"])
     if res.returncode != 0:
         print("❌ cargo build --release --bin my_rust_browser failed!")
         sys.exit(res.returncode)
@@ -35,7 +35,7 @@ def main():
 
     # 2. Compile standalone setup installer via Cargo
     print("📦 Step 2: Compiling Modern Spatial Setup Installer (nova-installer)...")
-    res_inst = subprocess.run(["cargo", "build", "--release", "--bin", "nova-installer"], shell=True)
+    res_inst = subprocess.run(["cargo", "build", "--release", "--bin", "nova-installer"])
     if res_inst.returncode != 0:
         print("❌ cargo build --release --bin nova-installer failed!")
         sys.exit(res_inst.returncode)

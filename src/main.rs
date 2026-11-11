@@ -46,6 +46,9 @@ const SIDE_PANEL_HTML: &str = include_str!("panel.html");
 const INJECTED_ENGINE_JS: &str = include_str!("injected.js");
 const NEW_TAB_HTML: &str = include_str!("new_tab.html");
 
+mod stealth;
+
+
 // =========================================================================
 // 1. โครงสร้างข้อมูล Persistent Storage (Bookmarks, History, Downloads, Session)
 // =========================================================================

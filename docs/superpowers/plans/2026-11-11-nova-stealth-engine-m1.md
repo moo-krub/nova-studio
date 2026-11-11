@@ -26,7 +26,7 @@
 - Modify: `src/main.rs` (เพิ่ม `mod stealth;` หลัง const block บรรทัด ~47)
 
 **Interfaces:**
-- Produces: `stealth::profile::MachineTemplate { gpu_vendor: String, gpu_renderer: String, gl_max_texture: u32, hw_concurrency: u8, device_memory: u8, screen: ScreenSpec }`, `stealth::profile::ScreenSpec { w: u32, h: u32, dpr: f64 }`, `stealth::profile::TEMPLATES: &'static [MachineTemplate]`, `stealth::profile::validate_template(t) -> Result<(), String>`
+- Produces: `stealth::profile::MachineTemplate { gpu_vendor: &'static str, gpu_renderer: &'static str, gl_max_texture: u32, hw_concurrency: u8, device_memory: u8, screen: ScreenSpec }` (แก้จาก String → &'static str เพราะ const ใช้ .into() ไม่ได้ E0015), `stealth::profile::ScreenSpec { w: u32, h: u32, dpr: f64 }`, `stealth::profile::TEMPLATES: &'static [MachineTemplate]`, `stealth::profile::validate_template(t) -> Result<(), String>`
 - Consumes: ไม่มี (task แรก)
 
 - [ ] **Step 1: เขียน test ก่อน** — ใน `src/stealth/profile.rs`:

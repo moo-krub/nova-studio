@@ -40,6 +40,7 @@ pub fn build_quinn_client_config() -> Result<quinn::ClientConfig, String> {
     Ok(quinn::ClientConfig::new(Arc::new(quic_crypto)))
 }
 
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct H3DownloadResult {
     pub total_bytes: u64,

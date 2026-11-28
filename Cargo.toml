@@ -1,6 +1,6 @@
 [package]
 name = "my_rust_browser"
-version = "6.4.3"
+version = "6.5.0"
 edition = "2024"
 authors = ["Nova Studio Team <core@nova-studio.dev>"]
 description = "Nova Studio — Hyper-Performance 2027 Spatial Web Browser Engineered in Rust with Tao, Wry, and WebView2"
@@ -46,7 +46,6 @@ winres = "0.1.12"
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 panic = "abort"
 strip = true

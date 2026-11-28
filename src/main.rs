@@ -502,6 +502,19 @@ fn main() -> wry::Result<()> {
         }
     }
 
+    let sandbox_gpu_flags = concat!(
+        "--ignore-gpu-blocklist ",
+        "--enable-gpu-rasterization ",
+        "--enable-zero-copy ",
+        "--enable-oop-rasterization ",
+        "--enable-quic ",
+        "--enable-fast-unload ",
+        "--enable-parallel-downloading ",
+        "--disk-cache-size=1073741824 ",
+        "--autoplay-policy=no-user-gesture-required ",
+        "--enable-features=CanvasOopRasterization,UseSkiaRenderer,WebAssemblyLazyCompilation ",
+        "--disable-blink-features=AutomationControlled"
+    );
     let extreme_gpu_flags = concat!(
         "--remote-debugging-port=9223 ",
         "--ignore-gpu-blocklist ",
@@ -517,7 +530,7 @@ fn main() -> wry::Result<()> {
         "--disable-blink-features=AutomationControlled"
     );
     unsafe {
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", extreme_gpu_flags);
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", sandbox_gpu_flags);
     }
 
     let args: Vec<String> = std::env::args().collect();
@@ -684,6 +697,7 @@ fn main() -> wry::Result<()> {
         "rubiconproject.com", "criteo.com", "pubmatic.com", "amazon-adsystem.com",
     ];
     let ad_domains = Arc::new(load_adblock_rules(&ad_domains_static));
+    let mut initial_saved_tabs = storage.saved_tabs.clone();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -727,16 +741,32 @@ fn main() -> wry::Result<()> {
                     }
 
                     UiCommand::RestoreSession => {
-                        let to_restore = storage.saved_tabs.clone();
+                        let to_restore = if !initial_saved_tabs.is_empty() {
+                            std::mem::take(&mut initial_saved_tabs)
+                        } else {
+                            storage.saved_tabs.clone()
+                        };
                         println!("🔄 [Session Restore] กำลังกู้คืนแท็บเดิมจำนวน {} แท็บ...", to_restore.len());
+                        let mut has_active_ws_tab = false;
                         for st in to_restore {
                             let url_opt = if st.url.is_empty() { None } else { Some(st.url) };
-                            let ws_opt = if st.workspace.is_empty() { Some("main".to_string()) } else { Some(st.workspace) };
+                            let ws_str = if st.workspace.is_empty() { "main".to_string() } else { st.workspace };
+                            if ws_str == current_workspace {
+                                has_active_ws_tab = true;
+                            }
                             let _ = proxy.send_event(UiCommand::NewTab {
                                 url: url_opt,
                                 incognito: Some(false),
-                                workspace: ws_opt,
+                                workspace: Some(ws_str),
                                 pinned: Some(st.pinned),
+                            });
+                        }
+                        if !has_active_ws_tab {
+                            let _ = proxy.send_event(UiCommand::NewTab {
+                                url: None,
+                                incognito: Some(false),
+                                workspace: Some(current_workspace.clone()),
+                                pinned: Some(false),
                             });
                         }
                     }
@@ -748,29 +778,15 @@ fn main() -> wry::Result<()> {
                         let is_pinned = pinned.unwrap_or(false);
                         let tab_ws = workspace.unwrap_or_else(|| current_workspace.clone());
 
-                        let proxy_title = proxy.clone();
-                        let proxy_ipc = proxy.clone();
-                        let proxy_ad = proxy.clone();
-                        let proxy_dl_start = proxy.clone();
-                        let proxy_dl_done = proxy.clone();
-                        let proxy_nw = proxy.clone();
-                        let proxy_load = proxy.clone();
-                        let adblock_flag = Arc::clone(&shared_adblock);
                         let adblock_active = shared_adblock.load(Ordering::Relaxed);
-                        let counter_ref = Arc::clone(&blocked_counter);
-                        let ad_domains_ref = Arc::clone(&ad_domains);
-                        let tab_secret = ipc_secret.clone();
-
                         let init_script = format!(
                             "(function(){{var d=function(k,v){{try{{Object.defineProperty(window,k,{{value:v,writable:true,configurable:true,enumerable:false}})}}catch(_){{window[k]=v}}}};d('__NOVA_TAB_ID',{});d('__NOVA_ADBLOCK',{});d('__NOVA_CURRENT_VERSION','v{}');}})();\n{}",
                             id,
                             adblock_active,
                             env!("CARGO_PKG_VERSION"),
-                            INJECTED_ENGINE_JS.replace("__NOVA_SECRET_PLACEHOLDER__", &tab_secret)
+                            INJECTED_ENGINE_JS.replace("__NOVA_SECRET_PLACEHOLDER__", &ipc_secret)
                         );
 
-                        let expected_secret = ipc_secret.clone();
-                        let proxy_nav = proxy.clone();
                         let ctx_key = if is_incognito {
                             "incognito".to_string()
                         } else if tab_ws == "work" || tab_ws == "ai" {
@@ -778,199 +794,100 @@ fn main() -> wry::Result<()> {
                         } else {
                             "main".to_string()
                         };
-                        let web_ctx = contexts.entry(ctx_key.clone()).or_insert_with(|| {
-                            if ctx_key == "incognito" {
-                                let _ = fs::create_dir_all(&sandbox_incog_dir);
-                                wry::WebContext::new(Some(sandbox_incog_dir.clone()))
-                            } else if ctx_key == "main" {
-                                wry::WebContext::new(None)
-                            } else {
-                                let dir = profiles_root.join(&ctx_key);
-                                let _ = fs::create_dir_all(&dir);
-                                wry::WebContext::new(Some(dir))
-                            }
-                        });
-                        // Use native WebView2 desktop Edge UA so headers & Sec-CH-UA client hints match authentically
-                        let mut builder = WebViewBuilder::new_with_web_context(web_ctx)
-                            .with_incognito(is_incognito)
-                            .with_devtools(true)
-                            .with_additional_browser_args(extreme_gpu_flags)
-                            .with_initialization_script(&init_script)
-                            .with_document_title_changed_handler(move |new_title| {
-                                let _ = proxy_title.send_event(UiCommand::InternalTitleChanged { id, title: new_title });
-                            })
-                            .with_navigation_handler(move |nav_url| {
-                                if torrent::is_torrent_or_magnet(&nav_url) && nav_url.trim_start().to_ascii_lowercase().starts_with("magnet:") {
-                                    let _ = proxy_nav.send_event(UiCommand::StartTurboDownload {
-                                        url: nav_url,
-                                        filename: None,
-                                        segments: Some(8),
-                                        prefer_http3: None,
-                                    });
-                                    return false;
+                        let bounds = Rect {
+                            position: LogicalPosition::new(0.0, ui_h).into(),
+                            size: LogicalSize::new(win_size.width, (win_size.height - ui_h).max(0.0)).into(),
+                        };
+                        let tab_gpu_flags = if ctx_key == "main" { extreme_gpu_flags } else { sandbox_gpu_flags };
+                        let webview_res = {
+                            let web_ctx = contexts.entry(ctx_key.clone()).or_insert_with(|| {
+                                if ctx_key == "incognito" {
+                                    let _ = fs::create_dir_all(&sandbox_incog_dir);
+                                    wry::WebContext::new(Some(sandbox_incog_dir.clone()))
+                                } else if ctx_key == "main" {
+                                    wry::WebContext::new(None)
+                                } else {
+                                    let dir = profiles_root.join(&ctx_key);
+                                    let _ = fs::create_dir_all(&dir);
+                                    wry::WebContext::new(Some(dir))
                                 }
-                                if adblock_flag.load(Ordering::Relaxed) {
-                                    for ad in ad_domains_ref.iter() {
-                                        let ad_str: &str = ad;
-                                        if nav_url.contains(ad_str) {
-                                            counter_ref.fetch_add(1, Ordering::Relaxed);
-                                            let _ = proxy_ad.send_event(UiCommand::InternalAdBlocked { count: Some(1), secret: None });
-                                            return false;
-                                        }
-                                    }
-                                }
-                                true
-                            })
-                            // target=_blank / window.open → เปิดเป็นแท็บใหม่ใน Nova
-                            // (ไม่ปล่อยหน้าต่างกำพร้านอกการควบคุม — ส่งต่อให้ proxy เปิดแท็บแล้วปฏิเสธ popup)
-                            .with_new_window_req_handler(move |nw_url: String, _features: wry::NewWindowFeatures| {
-                                let lower = nw_url.to_lowercase();
-                                if lower.trim_start().starts_with("magnet:") {
-                                    let _ = proxy_nw.send_event(UiCommand::StartTurboDownload {
-                                        url: nw_url,
-                                        filename: None,
-                                        segments: Some(8),
-                                        prefer_http3: None,
-                                    });
-                                    return wry::NewWindowResponse::Deny;
-                                }
-                                let is_auth_or_popup = lower.contains("accounts.google.com")
-                                    || lower.contains("oauth")
-                                    || lower.contains("signin")
-                                    || lower.contains("login")
-                                    || lower.contains("auth")
-                                    || lower.contains("gsi/transform")
-                                    || nw_url.is_empty()
-                                    || nw_url == "about:blank";
-                                if is_auth_or_popup {
-                                    return wry::NewWindowResponse::Allow;
-                                }
-                                let _ = proxy_nw.send_event(UiCommand::NewTab {
-                                    url: Some(nw_url),
-                                    incognito: Some(false),
-                                    workspace: None,
-                                    pinned: Some(false),
-                                });
-                                wry::NewWindowResponse::Deny
-                            })
-                            // สถานะโหลดของแท็บ (spinner) — เริ่ม/จบโหลดจากเอนจินจริง
-                            .with_on_page_load_handler(move |evt: wry::PageLoadEvent, _url: String| {
-                                let _ = proxy_load.send_event(UiCommand::InternalLoadState {
-                                    id,
-                                    loading: matches!(evt, wry::PageLoadEvent::Started),
-                                });
-                            })
-                            // 📥 ระบบดักจับการดาวน์โหลดไฟล์ระดับ Native ของเบราว์เซอร์
-                            .with_download_started_handler(move |dl_url: String, default_path: &mut PathBuf| {
-                                *default_path = downloader::unique_download_path(default_path);
-                                let path_str = default_path.display().to_string();
-                                println!("📥 [Download Started] กำลังดาวน์โหลด: {} -> {}", dl_url, path_str);
-                                let _ = proxy_dl_start.send_event(UiCommand::InternalDownloadStarted {
-                                    url: dl_url,
-                                    path: path_str,
-                                });
-                                true
-                            })
-                            .with_download_completed_handler(move |dl_url: String, file_path: Option<PathBuf>, success: bool| {
-                                let path_str = file_path.map(|p| p.display().to_string()).unwrap_or_default();
-                                println!("✅ [Download Completed] สถานะ: {} -> {}", success, path_str);
-                                let _ = proxy_dl_done.send_event(UiCommand::InternalDownloadCompleted {
-                                    url: dl_url,
-                                    path: path_str,
-                                    success,
-                                });
-                            })
-                            .with_ipc_handler(move |req| {
-                                if let Ok(internal_cmd) = serde_json::from_str::<UiCommand>(req.body()) {
-                                    let allowed = match &internal_cmd {
-                                        UiCommand::InternalUrlChanged { secret, .. }
-                                        | UiCommand::InternalPageExtracted { secret, .. }
-                                        | UiCommand::InternalAdBlocked { secret, .. }
-                                        | UiCommand::InternalMediaDetected { secret, .. }
-                                        | UiCommand::InternalTranslateRequest { secret, .. }
-                                        | UiCommand::InternalSaveOfflineHtml { secret, .. } => {
-                                            secret.as_deref() == Some(expected_secret.as_str())
-                                        }
-                                        UiCommand::NewTab { .. }
-                                        | UiCommand::Navigate { .. }
-                                        | UiCommand::PrintPage
-                                        | UiCommand::ToggleFullscreen
-                                        | UiCommand::ToggleSidePanel
-                                        | UiCommand::ToggleReaderMode
-                                        | UiCommand::ToggleVerticalTabs
-                                        | UiCommand::SaveNotes { .. }
-                                        | UiCommand::AddBookmark
-                                        | UiCommand::RemoveBookmark { .. }
-                                        | UiCommand::SetTheme { .. }
-                                        | UiCommand::Reload
-                                        | UiCommand::Zoom { .. }
-                                        | UiCommand::ResetZoom
-                                        | UiCommand::OpenCommandPalette
-                                        | UiCommand::CheckForUpdates
-                                        | UiCommand::SetUiModalOpen { .. }
-                                        | UiCommand::StartInPlaceUpdate { .. }
-                                        | UiCommand::RelaunchAfterUpdate
-                                        | UiCommand::CycleTilingMode
-                                        | UiCommand::ToggleZenMode
-                                        | UiCommand::SnoozeInactiveTabs
-                                        | UiCommand::SetAsDefaultBrowser
-                                        | UiCommand::OpenDownloadsFolder
-                                        | UiCommand::ClearHistory
-                                        | UiCommand::ClearDownloads
-                                        | UiCommand::AiSummarizePage
-                                        | UiCommand::AiTranslatePage
-                                        | UiCommand::OpenRemoteDebugging
-                                        | UiCommand::RequestPageExtract
-                                        | UiCommand::AiAutopilotGoal { .. } => true,
-                                        _ => false,
-                                    };
-                                    if allowed {
-                                        let _ = proxy_ipc.send_event(internal_cmd);
-                                    }
-                                }
-                            })
-                            .with_bounds(Rect {
-                                position: LogicalPosition::new(0.0, ui_h).into(),
-                                size: LogicalSize::new(win_size.width, (win_size.height - ui_h).max(0.0)).into(),
                             });
-
-                        let initial_url_str;
-                        if let Some(u) = url {
-                            builder = builder.with_url(&u);
-                            initial_url_str = u;
-                        } else {
-                            builder = builder.with_html(NEW_TAB_HTML);
-                            initial_url_str = String::new();
-                        }
-
-                        if let Ok(webview) = builder.build_as_child(&window) {
-                            hook_allow_all_certificates(&webview);
-                            let default_title = if is_incognito { "🕵️ แท็บไร้ตัวตน" } else { "แท็บใหม่" };
-                            tabs.insert(
+                            build_tab_webview(
+                                WebViewBuilder::new_with_web_context(web_ctx),
+                                &window,
                                 id,
-                                Tab {
+                                is_incognito,
+                                tab_gpu_flags,
+                                &init_script,
+                                url.as_deref(),
+                                bounds,
+                                &proxy,
+                                &shared_adblock,
+                                &blocked_counter,
+                                &ad_domains,
+                                &ipc_secret,
+                            )
+                        };
+                        let webview_res = match webview_res {
+                            Ok(wv) => Ok(wv),
+                            Err(err) if ctx_key != "main" => {
+                                eprintln!(
+                                    "⚠️ [NewTab] Secondary WebContext '{}' failed ({err}); falling back to default WebContext",
+                                    ctx_key
+                                );
+                                build_tab_webview(
+                                    WebViewBuilder::new(),
+                                    &window,
                                     id,
-                                    webview,
-                                    title: default_title.to_string(),
-                                    url: initial_url_str,
-                                    workspace: tab_ws.clone(),
-                                    pinned: is_pinned,
-                                    hibernated: false,
-                                    incognito: is_incognito,
-                                    zoom_level: 1.0,
-                                    muted: false,
-                                    loading: false,
-                                },
-                            );
-                            tab_order.push(id);
-                            if tab_ws == current_workspace {
-                                active_tab_id = id;
+                                    is_incognito,
+                                    extreme_gpu_flags,
+                                    &init_script,
+                                    url.as_deref(),
+                                    bounds,
+                                    &proxy,
+                                    &shared_adblock,
+                                    &blocked_counter,
+                                    &ad_domains,
+                                    &ipc_secret,
+                                )
                             }
-                            sync_all_views(
-                                &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
-                                &current_workspace, win_size.width, win_size.height,
-                                tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
-                            );
+                            Err(err) => Err(err),
+                        };
+
+                        let initial_url_str = url.unwrap_or_default();
+                        match webview_res {
+                            Ok(webview) => {
+                                hook_allow_all_certificates(&webview);
+                                let default_title = if is_incognito { "🕵️ แท็บไร้ตัวตน" } else { "แท็บใหม่" };
+                                tabs.insert(
+                                    id,
+                                    Tab {
+                                        id,
+                                        webview,
+                                        title: default_title.to_string(),
+                                        url: initial_url_str,
+                                        workspace: tab_ws.clone(),
+                                        pinned: is_pinned,
+                                        hibernated: false,
+                                        incognito: is_incognito,
+                                        zoom_level: 1.0,
+                                        muted: false,
+                                        loading: false,
+                                    },
+                                );
+                                tab_order.push(id);
+                                if tab_ws == current_workspace {
+                                    active_tab_id = id;
+                                }
+                                sync_all_views(
+                                    &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                                    &current_workspace, win_size.width, win_size.height,
+                                    tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                                );
+                            }
+                            Err(err) => {
+                                eprintln!("❌ [NewTab] Failed to create tab webview (workspace='{}'): {err}", tab_ws);
+                            }
                         }
                     }
 
@@ -1827,6 +1744,7 @@ fn main() -> wry::Result<()> {
                     }
                     UiCommand::SetTheme { theme } => {
                         storage.theme = theme;
+                        queue_save_debounced(storage.clone());
                         sync_all_views(
                             &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
                             &current_workspace, win_size.width, win_size.height,
@@ -2160,13 +2078,189 @@ fn save_session_snapshot(
         }
     }
 
-    storage.saved_tabs = saved;
+    if !saved.is_empty() || persist_to_disk {
+        storage.saved_tabs = saved;
+        storage.active_tab_index = active_idx;
+    }
     storage.active_workspace = current_workspace.to_string();
-    storage.active_tab_index = active_idx;
     storage.blocked_count = blocked_counter.load(Ordering::Relaxed);
     if persist_to_disk {
         storage.save();
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_tab_webview<'a>(
+    builder: wry::WebViewBuilder<'a>,
+    window: &tao::window::Window,
+    id: usize,
+    is_incognito: bool,
+    gpu_flags: &str,
+    init_script: &str,
+    target_url: Option<&str>,
+    bounds: Rect,
+    proxy: &tao::event_loop::EventLoopProxy<UiCommand>,
+    shared_adblock: &Arc<AtomicBool>,
+    blocked_counter: &Arc<AtomicUsize>,
+    ad_domains: &Arc<Vec<String>>,
+    ipc_secret: &str,
+) -> wry::Result<WebView> {
+    let proxy_title = proxy.clone();
+    let proxy_ipc = proxy.clone();
+    let proxy_ad = proxy.clone();
+    let proxy_dl_start = proxy.clone();
+    let proxy_dl_done = proxy.clone();
+    let proxy_nw = proxy.clone();
+    let proxy_load = proxy.clone();
+    let proxy_nav = proxy.clone();
+    let adblock_flag = Arc::clone(shared_adblock);
+    let counter_ref = Arc::clone(blocked_counter);
+    let ad_domains_ref = Arc::clone(ad_domains);
+    let expected_secret = ipc_secret.to_string();
+
+    let mut builder = builder
+        .with_incognito(is_incognito)
+        .with_devtools(true)
+        .with_additional_browser_args(gpu_flags)
+        .with_initialization_script(init_script)
+        .with_document_title_changed_handler(move |new_title| {
+            let _ = proxy_title.send_event(UiCommand::InternalTitleChanged { id, title: new_title });
+        })
+        .with_navigation_handler(move |nav_url| {
+            if torrent::is_torrent_or_magnet(&nav_url) && nav_url.trim_start().to_ascii_lowercase().starts_with("magnet:") {
+                let _ = proxy_nav.send_event(UiCommand::StartTurboDownload {
+                    url: nav_url,
+                    filename: None,
+                    segments: Some(8),
+                    prefer_http3: None,
+                });
+                return false;
+            }
+            if adblock_flag.load(Ordering::Relaxed) {
+                for ad in ad_domains_ref.iter() {
+                    let ad_str: &str = ad;
+                    if nav_url.contains(ad_str) {
+                        counter_ref.fetch_add(1, Ordering::Relaxed);
+                        let _ = proxy_ad.send_event(UiCommand::InternalAdBlocked { count: Some(1), secret: None });
+                        return false;
+                    }
+                }
+            }
+            true
+        })
+        .with_new_window_req_handler(move |nw_url: String, _features: wry::NewWindowFeatures| {
+            let lower = nw_url.to_lowercase();
+            if lower.trim_start().starts_with("magnet:") {
+                let _ = proxy_nw.send_event(UiCommand::StartTurboDownload {
+                    url: nw_url,
+                    filename: None,
+                    segments: Some(8),
+                    prefer_http3: None,
+                });
+                return wry::NewWindowResponse::Deny;
+            }
+            let is_auth_or_popup = lower.contains("accounts.google.com")
+                || lower.contains("oauth")
+                || lower.contains("signin")
+                || lower.contains("login")
+                || lower.contains("auth")
+                || lower.contains("gsi/transform")
+                || nw_url.is_empty()
+                || nw_url == "about:blank";
+            if is_auth_or_popup {
+                return wry::NewWindowResponse::Allow;
+            }
+            let _ = proxy_nw.send_event(UiCommand::NewTab {
+                url: Some(nw_url),
+                incognito: Some(false),
+                workspace: None,
+                pinned: Some(false),
+            });
+            wry::NewWindowResponse::Deny
+        })
+        .with_on_page_load_handler(move |evt: wry::PageLoadEvent, _url: String| {
+            let _ = proxy_load.send_event(UiCommand::InternalLoadState {
+                id,
+                loading: matches!(evt, wry::PageLoadEvent::Started),
+            });
+        })
+        .with_download_started_handler(move |dl_url: String, default_path: &mut PathBuf| {
+            *default_path = downloader::unique_download_path(default_path);
+            let path_str = default_path.display().to_string();
+            println!("📥 [Download Started] กำลังดาวน์โหลด: {} -> {}", dl_url, path_str);
+            let _ = proxy_dl_start.send_event(UiCommand::InternalDownloadStarted {
+                url: dl_url,
+                path: path_str,
+            });
+            true
+        })
+        .with_download_completed_handler(move |dl_url: String, file_path: Option<PathBuf>, success: bool| {
+            let path_str = file_path.map(|p| p.display().to_string()).unwrap_or_default();
+            println!("✅ [Download Completed] สถานะ: {} -> {}", success, path_str);
+            let _ = proxy_dl_done.send_event(UiCommand::InternalDownloadCompleted {
+                url: dl_url,
+                path: path_str,
+                success,
+            });
+        })
+        .with_ipc_handler(move |req| {
+            if let Ok(internal_cmd) = serde_json::from_str::<UiCommand>(req.body()) {
+                let allowed = match &internal_cmd {
+                    UiCommand::InternalUrlChanged { secret, .. }
+                    | UiCommand::InternalPageExtracted { secret, .. }
+                    | UiCommand::InternalAdBlocked { secret, .. }
+                    | UiCommand::InternalMediaDetected { secret, .. }
+                    | UiCommand::InternalTranslateRequest { secret, .. }
+                    | UiCommand::InternalSaveOfflineHtml { secret, .. } => {
+                        secret.as_deref() == Some(expected_secret.as_str())
+                    }
+                    UiCommand::NewTab { .. }
+                    | UiCommand::Navigate { .. }
+                    | UiCommand::PrintPage
+                    | UiCommand::ToggleFullscreen
+                    | UiCommand::ToggleSidePanel
+                    | UiCommand::ToggleReaderMode
+                    | UiCommand::ToggleVerticalTabs
+                    | UiCommand::SaveNotes { .. }
+                    | UiCommand::AddBookmark
+                    | UiCommand::RemoveBookmark { .. }
+                    | UiCommand::SetTheme { .. }
+                    | UiCommand::Reload
+                    | UiCommand::Zoom { .. }
+                    | UiCommand::ResetZoom
+                    | UiCommand::OpenCommandPalette
+                    | UiCommand::CheckForUpdates
+                    | UiCommand::SetUiModalOpen { .. }
+                    | UiCommand::StartInPlaceUpdate { .. }
+                    | UiCommand::RelaunchAfterUpdate
+                    | UiCommand::CycleTilingMode
+                    | UiCommand::ToggleZenMode
+                    | UiCommand::SnoozeInactiveTabs
+                    | UiCommand::SetAsDefaultBrowser
+                    | UiCommand::OpenDownloadsFolder
+                    | UiCommand::ClearHistory
+                    | UiCommand::ClearDownloads
+                    | UiCommand::AiSummarizePage
+                    | UiCommand::AiTranslatePage
+                    | UiCommand::OpenRemoteDebugging
+                    | UiCommand::RequestPageExtract
+                    | UiCommand::AiAutopilotGoal { .. } => true,
+                    _ => false,
+                };
+                if allowed {
+                    let _ = proxy_ipc.send_event(internal_cmd);
+                }
+            }
+        })
+        .with_bounds(bounds);
+
+    if let Some(u) = target_url {
+        builder = builder.with_url(u);
+    } else {
+        builder = builder.with_html(NEW_TAB_HTML);
+    }
+
+    builder.build_as_child(window)
 }
 
 #[allow(clippy::too_many_arguments)]

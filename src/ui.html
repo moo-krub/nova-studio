@@ -613,7 +613,9 @@
     .tab-bar {
         display: flex;
         align-items: center;
-        flex: 1;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
         gap: 5px;
         overflow-x: auto;
         height: 100%;
@@ -632,15 +634,15 @@
         padding: 0 8px 0 9px;
         height: 28px;
         border-radius: 8px;
-        min-width: 120px;
-        max-width: 195px;
+        flex: 1 1 180px;
+        min-width: 52px;
+        max-width: 210px;
         font-size: 11.5px;
         font-weight: 500;
         cursor: pointer;
         gap: 7px;
         border: 1px solid transparent;
         transition: all 0.16s var(--ease-spring);
-        flex-shrink: 0;
     }
     .tab:hover {
         background: var(--tab-hover-bg);
@@ -675,6 +677,7 @@
 
     /* Compact Pinned Tab */
     .tab.pinned {
+        flex: 0 0 32px;
         min-width: 32px;
         max-width: 32px;
         padding: 0;
@@ -820,6 +823,51 @@
     }
     .tab-action-btn:active {
         transform: scale(0.92);
+    }
+
+    /* Tab strip: tabs shrink Chrome-style, "+" stays pinned and always visible */
+    .tab-strip-wrap {
+        display: flex;
+        align-items: center;
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 4px;
+        height: 100%;
+        overflow: hidden;
+    }
+    .tab-actions-pinned {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        flex-shrink: 0;
+    }
+    .nav-icon-btn {
+        position: relative;
+        background: rgba(255, 255, 255, 0.03);
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+        height: 30px;
+        min-width: 30px;
+        padding: 0 7px;
+        border-radius: 8px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        box-shadow: var(--inner-specular);
+        transition: all 0.15s var(--ease-spring);
+    }
+    .nav-icon-btn:hover {
+        background: rgba(255, 255, 255, 0.07);
+        color: var(--text-primary);
+        border-color: var(--border-highlight);
+    }
+    .nav-icon-btn.active,
+    .nav-icon-btn.active-saver {
+        background: var(--accent-subtle);
+        border-color: var(--accent);
+        color: var(--accent-bright);
     }
 
     /* Right Tier-1 Subtle Utilities */
@@ -1878,36 +1926,28 @@
 
         <div class="tier-divider"></div>
 
-        <!-- Dynamic Tab Track -->
-        <div class="tab-bar" id="tabBar"></div>
+        <!-- Dynamic Tab Track + pinned "+" (never hidden) -->
+        <div class="tab-strip-wrap">
+            <div class="tab-bar" id="tabBar"></div>
+            <div class="tab-actions-pinned">
+                <button class="tab-action-btn" onclick="send({cmd:'NewTab', url:null, incognito:false, workspace:null, pinned:false})" title="เปิดแท็บใหม่ (Ctrl+T)">
+                    <svg class="nv-ic"><use href="#nv-plus"></use></svg>
+                </button>
+                <button class="tab-action-btn" onclick="send({cmd:'NewTab', url:null, incognito:true, workspace:null, pinned:false})" title="เปิดแท็บไร้ตัวตน Incognito (Ctrl+Shift+N)">
+                    <svg class="nv-ic"><use href="#nv-incognito"></use></svg>
+                </button>
+            </div>
+            <!-- Draggable window spacer -->
+            <div class="window-drag-spacer"></div>
+        </div>
 
-        <!-- Subtle Tier-1 Right Utilities -->
+        <!-- Update pill only (appears when a new version exists) -->
         <div class="top-right-utils">
-            <!-- Glowing In-App Auto-Update Pill Button -->
             <button id="updatePill" class="util-pill update-pill" onclick="openUpdateModal()" style="display:none;" title="มีอัปเดตเวอร์ชันใหม่พร้อมใช้งาน คลิกเพื่ออัปเดต">
                 <span class="update-dot"></span>
                 <span id="updatePillLabel">🚀 อัปเดตใหม่</span>
             </button>
-            <button id="snoozeBtn" class="util-pill" onclick="send({cmd:'SnoozeInactiveTabs'})" title="Memory Saver Pro: แช่แข็งแท็บเบื้องหลังเพื่อคืนแรมทันที">
-                <svg class="nv-ic"><use href="#nv-snow"></use></svg>
-                <span id="ramSavedPill">คืนแรม</span>
-            </button>
-            <button id="tabLayoutBtn" class="util-pill" onclick="send({cmd:'ToggleVerticalTabs'})" title="สลับโหมดแท็บแนวตั้ง / แนวนอน (Vertical Tabs)">
-                <svg class="nv-ic"><use href="#nv-layout"></use></svg>
-                <span id="tabLayoutLabel">แนวตั้ง</span>
-            </button>
-            <button id="reopenBtn" class="util-pill" onclick="send({cmd:'ReopenClosedTab'})" title="กู้คืนแท็บที่เพิ่งปิด (Ctrl+Shift+T)">
-                <svg class="nv-ic"><use href="#nv-restore"></use></svg>
-                <span id="closedBadge" class="util-badge">0</span>
-            </button>
-            <button class="util-pill" onclick="send({cmd:'ToggleZenMode'})" title="โหมดไร้ขอบ (Zen Focus Mode)">
-                <svg class="nv-ic"><use href="#nv-grid"></use></svg>
-                Zen
-            </button>
         </div>
-
-        <!-- Draggable window spacer (fills available space between tabs and controls) -->
-        <div class="window-drag-spacer"></div>
 
         <!-- Chrome-style Integrated Window Controls -->
         <div class="window-caption-controls">
@@ -1974,6 +2014,20 @@
 
         <!-- Clean Right Workspace Actions -->
         <div class="nav-right-controls">
+            <button id="snoozeBtn" class="nav-icon-btn" onclick="send({cmd:'SnoozeInactiveTabs'})" title="Memory Saver Pro: แช่แข็งแท็บเบื้องหลังเพื่อคืนแรมทันที">
+                <svg class="nv-ic"><use href="#nv-snow"></use></svg>
+                <span id="ramSavedPill" class="util-badge" style="display:none;"></span>
+            </button>
+            <button id="tabLayoutBtn" class="nav-icon-btn" onclick="send({cmd:'ToggleVerticalTabs'})" title="สลับเป็นแท็บแนวตั้ง">
+                <svg class="nv-ic"><use href="#nv-layout"></use></svg>
+            </button>
+            <button id="reopenBtn" class="nav-icon-btn" onclick="send({cmd:'ReopenClosedTab'})" title="กู้คืนแท็บที่เพิ่งปิด (Ctrl+Shift+T)">
+                <svg class="nv-ic"><use href="#nv-restore"></use></svg>
+                <span id="closedBadge" class="util-badge" style="display:none;">0</span>
+            </button>
+            <button id="zenBtn" class="nav-icon-btn" onclick="send({cmd:'ToggleZenMode'})" title="โหมดไร้ขอบ (Zen Focus Mode)">
+                <svg class="nv-ic"><use href="#nv-grid"></use></svg>
+            </button>
             <button id="pluginsBtn" class="nav-btn" onclick="send({cmd:'OpenPanelSection', section:'plugins'})" title="ปลั๊กอินเสริม & Short Drama Studio">
                 <span>🧩</span>
                 <span id="pluginsBadge" class="util-badge" style="display:none;background:rgba(52,211,153,0.22);color:#34d399;">ON</span>
@@ -2193,7 +2247,7 @@
         // =========================================================
         // IN-APP AUTO-UPDATER ENGINE (CHROME / BRAVE / ARC STYLE)
         // =========================================================
-        const CURRENT_VERSION = window.__NOVA_CURRENT_VERSION || 'v6.5.1';
+        const CURRENT_VERSION = window.__NOVA_CURRENT_VERSION || 'v6.5.2';
         let latestReleaseData = null;
 
         function getCurrentVersion() {
@@ -2761,25 +2815,18 @@ function switchWorkspaceUi(ws) {
                 tabBar.appendChild(tabEl);
             });
 
-            // Quick Tab Action Group (+ & Incognito)
-            const actionGroup = document.createElement('div');
-            actionGroup.className = 'tab-action-group';
-
-            const addBtn = document.createElement('button');
-            addBtn.className = 'tab-action-btn';
-            addBtn.innerHTML = `<svg class="nv-ic"><use href="#nv-plus"></use></svg>`;
-            addBtn.title = 'เปิดแท็บใหม่ (Ctrl+T)';
-            addBtn.onclick = () => send({ cmd: 'NewTab', url: null, incognito: false, workspace: null, pinned: false });
-            actionGroup.appendChild(addBtn);
-
-            const incogBtn = document.createElement('button');
-            incogBtn.className = 'tab-action-btn';
-            incogBtn.innerHTML = `<svg class="nv-ic"><use href="#nv-incognito"></use></svg>`;
-            incogBtn.title = 'เปิดแท็บไร้ตัวตน Incognito (Ctrl+Shift+N)';
-            incogBtn.onclick = () => send({ cmd: 'NewTab', url: null, incognito: true, workspace: null, pinned: false });
-            actionGroup.appendChild(incogBtn);
-
-            tabBar.appendChild(actionGroup);
+            // "+" / Incognito are now permanently pinned beside #tabBar (see .tab-actions-pinned)
+            if (!tabBar.__wheelInit) {
+                tabBar.__wheelInit = true;
+                tabBar.addEventListener('wheel', (e) => {
+                    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                        tabBar.scrollLeft += e.deltaY;
+                        e.preventDefault();
+                    }
+                }, { passive: false });
+            }
+            const activeTabEl = tabBar.querySelector('.tab.active');
+            if (activeTabEl && activeTabEl.scrollIntoView) activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
             const urlInput = document.getElementById('urlInput');
             if (document.activeElement !== urlInput) urlInput.value = state.activeUrl || '';
@@ -2806,22 +2853,25 @@ function switchWorkspaceUi(ws) {
             const memSub = document.getElementById('memSaverSub');
             if (snoozeBtn && ramPill) {
                 if (state.ramSavedMb && state.ramSavedMb > 0) {
-                    ramPill.textContent = `❄️ ประหยัด ${state.ramSavedMb} MB`;
+                    ramPill.textContent = `${state.ramSavedMb}MB`;
+                    ramPill.style.display = '';
                     snoozeBtn.classList.add('active-saver');
+                    snoozeBtn.title = `Memory Saver Pro: ประหยัดแล้ว ${state.ramSavedMb} MB (คลิกเพื่อแช่แข็งแท็บเพิ่ม)`;
                     if (memSub) memSub.textContent = `ประหยัดแล้ว ${state.ramSavedMb} MB`;
                 } else {
-                    ramPill.textContent = '❄️ คืนแรม';
+                    ramPill.textContent = '';
+                    ramPill.style.display = 'none';
                     snoozeBtn.classList.remove('active-saver');
+                    snoozeBtn.title = 'Memory Saver Pro: แช่แข็งแท็บเบื้องหลังเพื่อคืนแรมทันที';
                     if (memSub) memSub.textContent = 'แช่แข็งแท็บคืนแรม';
                 }
             }
 
-            // Tab Layout Label (Vertical / Horizontal)
+            // Tab Layout (Vertical / Horizontal)
             const tabLayoutBtn = document.getElementById('tabLayoutBtn');
-            const tabLayoutLabel = document.getElementById('tabLayoutLabel');
-            if (tabLayoutBtn && tabLayoutLabel) {
+            if (tabLayoutBtn) {
                 const isVert = state.tabLayout === 'vertical';
-                tabLayoutLabel.textContent = isVert ? 'แนวนอน' : 'แนวตั้ง';
+                tabLayoutBtn.title = isVert ? 'สลับเป็นแท็บแนวนอน' : 'สลับเป็นแท็บแนวตั้ง';
                 if (isVert) tabLayoutBtn.classList.add('active');
                 else tabLayoutBtn.classList.remove('active');
             }

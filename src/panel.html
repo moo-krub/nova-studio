@@ -781,6 +781,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
             <button id="tab-btn-notes" class="tab-btn" onclick="switchSection('notes')" title="บันทึกข้อความด่วน">
                 <span>📝 โน้ต</span>
             </button>
+            <button id="tab-btn-plugins" class="tab-btn" onclick="switchSection('plugins')" title="ปลั๊กอินเสริม & Short Drama Studio">
+                <span>🧩 ปลั๊กอิน</span>
+            </button>
         </nav>
     </header>
 
@@ -947,6 +950,78 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
             </div>
         </section>
 
+        <!-- 6. Plugins & Short Drama Studio View -->
+        <section id="sec-plugins" class="panel-view">
+            <div style="display:flex;flex-direction:column;gap:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span style="font-size:12px;font-weight:700;color:var(--text-primary);">🧩 ปลั๊กอินเสริม (Opt-in)</span>
+                    <button class="secondary-btn" onclick="send({cmd:'NewTab', url:'https://flow.google.com', incognito:false, workspace:null, pinned:false})" title="เปิด Google Flow ในแท็บใหม่">
+                        🌐 เปิด Google Flow
+                    </button>
+                </div>
+
+                <div id="pluginsRegistryList" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+                <!-- Short Drama Studio Panel -->
+                <div id="shortDramaStudioCard" style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span style="font-size:12px;font-weight:700;color:#e2e8f0;">🎬 Short Drama Studio (9:16)</span>
+                        <span id="sdFlowHostBadge" style="font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.16);color:#94a3b8;">flow.google.com</span>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label style="font-size:11px;color:var(--text-muted);">โฟลเดอร์โปรเจกต์ (Downloads/NovaShortDrama/...)</label>
+                        <input id="sdProjectName" type="text" value="ShortDrama_01" onchange="saveShortDramaConfig()" placeholder="เช่น System_EP01" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:12px;" />
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                        <span style="font-size:11px;font-weight:600;color:var(--text-muted);">📚 แม่แบบละครสั้นจีนสำเร็จรูป (ไม่ต้องใช้ API Key)</span>
+                        <div style="display:grid;grid-template-columns:1fr;gap:5px;">
+                            <button class="secondary-btn" style="text-align:left;justify-content:flex-start;" onclick="applyShortDramaPreset('system')">⚡ ระบบเทพเจ้า (System Genre / 系统流)</button>
+                            <button class="secondary-btn" style="text-align:left;justify-content:flex-start;" onclick="applyShortDramaPreset('rebirth')">🔥 เกิดใหม่แก้แค้น (Rebirth / 重生复仇)</button>
+                            <button class="secondary-btn" style="text-align:left;justify-content:flex-start;" onclick="applyShortDramaPreset('ceo')">💼 ประธานคลั่งรัก (CEO Romance / 霸道总裁)</button>
+                        </div>
+                    </div>
+
+                    <!-- Optional Gemini Script Breakdown -->
+                    <details style="border-radius:8px;background:rgba(0,0,0,0.18);padding:8px;">
+                        <summary style="cursor:pointer;font-size:11px;font-weight:600;color:#93c5fd;">✨ แตกบทเป็นฉากด้วย Gemini API (ทางเลือก)</summary>
+                        <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+                            <input id="sdGeminiKey" type="password" placeholder="Gemini API Key (AIza...)" onchange="saveShortDramaConfig()" style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:11px;" />
+                            <textarea id="sdStoryIdea" rows="2" placeholder="พิมพ์พล็อตเรื่องสั้นๆ เช่น หนุ่มส่งอาหารได้ระบบสุ่มทรัพย์สินพันล้าน..." style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);background:rgba(0,0,0,0.25);color:var(--text-primary);font-size:11px;resize:vertical;"></textarea>
+                            <button id="sdGeminiBtn" class="secondary-btn" onclick="generateScenesWithGemini()">🪄 แตกเป็นคิวฉากอัตโนมัติ</button>
+                        </div>
+                    </details>
+
+                    <!-- Scene Queue -->
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <span style="font-size:11px;font-weight:700;color:var(--text-muted);" id="sdQueueHeader">คิวฉาก (0)</span>
+                        <div style="display:flex;gap:4px;">
+                            <button class="secondary-btn" onclick="addShortDramaScene()">＋ เพิ่มฉาก</button>
+                            <button class="secondary-btn" onclick="clearShortDramaScenes()">🗑 ล้าง</button>
+                        </div>
+                    </div>
+                    <div id="sdSceneList" style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;"></div>
+
+                    <!-- Automation Controls -->
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                        <button class="primary-btn" style="flex:1;min-width:75px;" onclick="sendShortDramaCmd('start_queue')">▶ Start</button>
+                        <button class="secondary-btn" onclick="sendShortDramaCmd('pause_queue')">⏸ Pause</button>
+                        <button class="secondary-btn" onclick="sendShortDramaCmd('skip_scene')">⏭ Skip</button>
+                        <button class="secondary-btn" style="color:#fca5a5;" onclick="sendShortDramaCmd('stop_queue')">⏹ Stop</button>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                        <button class="secondary-btn" style="flex:1;font-size:10px;" onclick="send({cmd:'PluginCommand', plugin_id:'short_drama_flow', command:'pick_selector', payload:{role:'prompt'}})">🎯 Pick Prompt</button>
+                        <button class="secondary-btn" style="flex:1;font-size:10px;" onclick="send({cmd:'PluginCommand', plugin_id:'short_drama_flow', command:'pick_selector', payload:{role:'generate'}})">🎯 Pick Generate</button>
+                    </div>
+
+                    <div id="sdEventLog" style="font-size:11px;color:#94a3b8;background:rgba(0,0,0,0.25);padding:7px 9px;border-radius:8px;min-height:28px;line-height:1.4;">
+                        เปิดปลั๊กอินแล้วเปิดหน้า flow.google.com เพื่อเริ่มสร้างวิดีโออัตโนมัติ
+                    </div>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <script>
@@ -971,7 +1046,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
         function switchSection(sec) {
             currentSection = sec;
-            ['vtabs', 'hist', 'dl', 'ai', 'notes'].forEach(s => {
+            ['vtabs', 'hist', 'dl', 'ai', 'notes', 'plugins'].forEach(s => {
                 const btn = document.getElementById('tab-btn-' + s);
                 const view = document.getElementById('sec-' + s);
                 if (btn) btn.classList.toggle('active', s === sec);
@@ -1316,6 +1391,250 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
             const notesArea = document.getElementById('notesArea');
             if (notesArea && document.activeElement !== notesArea && data.notes !== undefined) {
                 notesArea.value = data.notes;
+            }
+
+            // Plugins
+            renderPluginsPanel(data.plugins || []);
+        };
+
+        // --- Plugins & Short Drama Studio ---
+        const SHORT_DRAMA_PRESETS = {
+            system: {
+                projectName: 'SystemGenre_EP01',
+                scenes: [
+                    { prompt: 'Vertical 9:16 cinematic shot, rain-soaked neon Shanghai street at night, exhausted young delivery rider in wet jacket staring at a glowing holographic golden system interface floating in mid-air, dramatic rim lighting, ultra detailed 4k', status: 'pending' },
+                    { prompt: 'Vertical 9:16 close-up, the young man eyes widen in shock as holographic golden text flashes "100x Wealth System Activated", neon reflections on wet pavement, shallow depth of field, cinematic', status: 'pending' },
+                    { prompt: 'Vertical 9:16 low-angle tracking shot, a sleek matte black luxury supercar pulls up at a five-star hotel entrance, valet bows deeply as the protagonist steps out in a tailored dark suit, golden evening light', status: 'pending' },
+                    { prompt: 'Vertical 9:16 dramatic medium shot inside a crystal chandelier banquet hall, arrogant antagonists freeze in disbelief as the protagonist holds up a black diamond VIP card, cinematic color grading', status: 'pending' }
+                ]
+            },
+            rebirth: {
+                projectName: 'RebirthRevenge_EP01',
+                scenes: [
+                    { prompt: 'Vertical 9:16 moody cinematic shot, betrayed heiress standing on a rainy rooftop edge in a white dress, thunderclouds and city skyline behind her, slow motion raindrops, dramatic tragic lighting', status: 'pending' },
+                    { prompt: 'Vertical 9:16 sudden bright golden time-rewind vortex effect, heroine gasps awake sitting in an opulent sunlit bedroom ten years earlier, looking at a wall calendar in shock, crisp 4k cinema look', status: 'pending' },
+                    { prompt: 'Vertical 9:16 sharp close-up, heroine looking into an ornate vanity mirror with cold determined eyes, putting on crimson lipstick, warm rim light, high contrast', status: 'pending' },
+                    { prompt: 'Vertical 9:16 medium shot in a corporate boardroom, heroine slams a stack of secret evidence documents onto a glass table, shocked executives in background, dramatic push-in camera', status: 'pending' }
+                ]
+            },
+            ceo: {
+                projectName: 'CEORomance_EP01',
+                scenes: [
+                    { prompt: 'Vertical 9:16 luxury penthouse office at sunset, tall handsome Chinese CEO in a bespoke charcoal suit standing by floor-to-ceiling windows overlooking the glowing city skyline, cinematic warm golden hour', status: 'pending' },
+                    { prompt: 'Vertical 9:16 romantic medium shot, rain outside a cafe window, the CEO holds a black umbrella over a surprised young female designer holding scattered sketches, soft bokeh streetlights', status: 'pending' },
+                    { prompt: 'Vertical 9:16 intimate close-up inside a private elevator, subtle warm lighting, the CEO gently adjusts a silk scarf around her neck, soft cinematic depth of field', status: 'pending' },
+                    { prompt: 'Vertical 9:16 grand rooftop terrace dinner under fairy lights and night stars, champagne glasses, romantic slow camera orbit, dreamy cinema aesthetic', status: 'pending' }
+                ]
+            }
+        };
+
+        let sdScenes = [];
+        let sdConfigLoaded = false;
+
+        function renderPluginsPanel(plugins) {
+            const list = document.getElementById('pluginsRegistryList');
+            if (!list) return;
+            if (!Array.isArray(plugins) || plugins.length === 0) {
+                list.innerHTML = '<div style="font-size:11px;color:var(--text-muted);">ยังไม่มีปลั๊กอินที่ลงทะเบียน</div>';
+                return;
+            }
+            list.innerHTML = plugins.map(p => {
+                const checked = p.enabled ? 'checked' : '';
+                const badgeBg = p.active_on_current_tab ? 'rgba(52,211,153,0.18)' : (p.enabled ? 'rgba(96,165,250,0.18)' : 'rgba(148,163,184,0.14)');
+                const badgeColor = p.active_on_current_tab ? '#34d399' : (p.enabled ? '#60a5fa' : '#94a3b8');
+                const badgeText = p.active_on_current_tab ? 'ทำงานบนแท็บนี้' : (p.enabled ? 'เปิดใช้งาน' : 'ปิดอยู่');
+                return `
+                    <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:6px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <div style="display:flex;flex-direction:column;gap:2px;">
+                                <span style="font-size:12px;font-weight:700;color:var(--text-primary);">${escapeHtml(p.name)}</span>
+                                <span style="font-size:10px;color:var(--text-muted);">v${escapeHtml(p.version)} · ${(p.host_patterns || []).map(escapeHtml).join(', ')}</span>
+                            </div>
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                                <span style="font-size:10px;padding:2px 6px;border-radius:999px;background:${badgeBg};color:${badgeColor};">${badgeText}</span>
+                                <input type="checkbox" ${checked} onchange="send({cmd:'TogglePlugin', plugin_id:'${escapeHtml(p.id)}', enabled:this.checked})" />
+                            </label>
+                        </div>
+                        <div style="font-size:11px;color:var(--text-muted);line-height:1.35;">${escapeHtml(p.description)}</div>
+                    </div>
+                `;
+            }).join('');
+
+            const sd = plugins.find(p => p.id === 'short_drama_flow');
+            if (sd) {
+                const hostBadge = document.getElementById('sdFlowHostBadge');
+                if (hostBadge) {
+                    hostBadge.textContent = sd.active_on_current_tab ? '● Connected: flow.google.com' : 'flow.google.com';
+                    hostBadge.style.color = sd.active_on_current_tab ? '#34d399' : '#94a3b8';
+                }
+                if (!sdConfigLoaded && sd.config) {
+                    sdConfigLoaded = true;
+                    const projInput = document.getElementById('sdProjectName');
+                    const keyInput = document.getElementById('sdGeminiKey');
+                    if (projInput && sd.config.projectName) projInput.value = sd.config.projectName;
+                    if (keyInput && sd.config.geminiApiKey) keyInput.value = sd.config.geminiApiKey;
+                    if (Array.isArray(sd.config.scenes)) {
+                        sdScenes = sd.config.scenes.map(s => typeof s === 'string' ? { prompt: s, status: 'pending' } : Object.assign({ prompt: '', status: 'pending' }, s));
+                    }
+                    renderShortDramaScenes();
+                }
+            }
+        }
+
+        function saveShortDramaConfig() {
+            const proj = (document.getElementById('sdProjectName')?.value || 'ShortDrama_01').trim() || 'ShortDrama_01';
+            const geminiKey = (document.getElementById('sdGeminiKey')?.value || '').trim();
+            const existing = (panelState.plugins || []).find(p => p.id === 'short_drama_flow')?.config || {};
+            const nextCfg = Object.assign({}, existing, {
+                projectName: proj,
+                geminiApiKey: geminiKey,
+                scenes: sdScenes.map(s => ({ prompt: s.prompt, status: s.status || 'pending' }))
+            });
+            send({ cmd: 'UpdatePluginConfig', plugin_id: 'short_drama_flow', config: nextCfg });
+        }
+
+        function applyShortDramaPreset(key) {
+            const preset = SHORT_DRAMA_PRESETS[key];
+            if (!preset) return;
+            const projInput = document.getElementById('sdProjectName');
+            if (projInput) projInput.value = preset.projectName;
+            sdScenes = preset.scenes.map(s => ({ prompt: s.prompt, status: 'pending' }));
+            renderShortDramaScenes();
+            saveShortDramaConfig();
+            setShortDramaLog(`📚 โหลดแม่แบบ "${preset.projectName}" (${sdScenes.length} ฉาก) แล้ว`);
+        }
+
+        function addShortDramaScene() {
+            sdScenes.push({ prompt: 'Vertical 9:16 cinematic shot, ', status: 'pending' });
+            renderShortDramaScenes();
+            saveShortDramaConfig();
+        }
+
+        function clearShortDramaScenes() {
+            sdScenes = [];
+            renderShortDramaScenes();
+            saveShortDramaConfig();
+        }
+
+        function removeShortDramaScene(idx) {
+            sdScenes.splice(idx, 1);
+            renderShortDramaScenes();
+            saveShortDramaConfig();
+        }
+
+        function updateShortDramaScenePrompt(idx, val) {
+            if (sdScenes[idx]) {
+                sdScenes[idx].prompt = val;
+                saveShortDramaConfig();
+            }
+        }
+
+        function renderShortDramaScenes() {
+            const hdr = document.getElementById('sdQueueHeader');
+            const list = document.getElementById('sdSceneList');
+            if (hdr) hdr.textContent = `คิวฉาก (${sdScenes.length})`;
+            if (!list) return;
+            if (sdScenes.length === 0) {
+                list.innerHTML = '<div style="font-size:11px;color:var(--text-muted);padding:8px;text-align:center;">ยังไม่มีฉาก กดเลือกแม่แบบด้านบน หรือกด ＋ เพิ่มฉาก</div>';
+                return;
+            }
+            const statusColor = { pending: '#94a3b8', generating: '#fbbf24', downloading: '#60a5fa', done: '#34d399', skipped: '#a78bfa', error: '#f87171' };
+            list.innerHTML = sdScenes.map((s, idx) => `
+                <div style="display:flex;flex-direction:column;gap:4px;padding:7px;border-radius:8px;background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.06);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                        <span style="font-size:10px;font-weight:700;color:#cbd5e1;">ฉาก #${idx + 1}</span>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <span style="font-size:10px;color:${statusColor[s.status] || '#94a3b8'};">${escapeHtml(s.status || 'pending')}</span>
+                            <button class="secondary-btn" style="padding:2px 6px;font-size:10px;" onclick="removeShortDramaScene(${idx})">✕</button>
+                        </div>
+                    </div>
+                    <textarea rows="2" oninput="if(sdScenes[${idx}]) sdScenes[${idx}].prompt = this.value;" onchange="updateShortDramaScenePrompt(${idx}, this.value)" style="width:100%;box-sizing:border-box;padding:5px 7px;border-radius:6px;border:1px solid rgba(255,255,255,0.09);background:rgba(15,23,42,0.55);color:var(--text-primary);font-size:11px;resize:vertical;">${escapeHtml(s.prompt)}</textarea>
+                </div>
+            `).join('');
+        }
+
+        function sendShortDramaCmd(command) {
+            const proj = (document.getElementById('sdProjectName')?.value || 'ShortDrama_01').trim() || 'ShortDrama_01';
+            if (command === 'start_queue' && sdScenes.length === 0) {
+                setShortDramaLog('⚠️ กรุณาเพิ่มฉากหรือเลือกแม่แบบก่อนกด Start');
+                return;
+            }
+            send({
+                cmd: 'PluginCommand',
+                plugin_id: 'short_drama_flow',
+                command,
+                payload: {
+                    projectName: proj,
+                    scenes: sdScenes.map(s => ({ prompt: s.prompt }))
+                }
+            });
+        }
+
+        function setShortDramaLog(msg) {
+            const el = document.getElementById('sdEventLog');
+            if (el) el.textContent = msg;
+        }
+
+        async function generateScenesWithGemini() {
+            const apiKey = (document.getElementById('sdGeminiKey')?.value || '').trim();
+            const idea = (document.getElementById('sdStoryIdea')?.value || '').trim();
+            if (!apiKey) {
+                setShortDramaLog('⚠️ กรุณากรอก Gemini API Key ก่อน (หรือใช้แม่แบบสำเร็จรูปด้านบนได้เลย)');
+                return;
+            }
+            if (!idea) {
+                setShortDramaLog('⚠️ กรุณาพิมพ์พล็อตเรื่องสั้นๆ ก่อนกดแตกฉาก');
+                return;
+            }
+            const btn = document.getElementById('sdGeminiBtn');
+            if (btn) btn.disabled = true;
+            setShortDramaLog('⏳ กำลังให้ Gemini แตกบทเป็นฉาก 9:16...');
+            try {
+                const sysPrompt = 'Break this short drama idea into 4 concise vertical 9:16 video generation prompts in English for Google Flow. Return ONLY a JSON array of strings, no markdown.';
+                const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(apiKey), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: sysPrompt + '\n\nIdea: ' + idea }] }]
+                    })
+                });
+                const json = await resp.json();
+                if (!resp.ok) {
+                    throw new Error(json?.error?.message || ('HTTP ' + resp.status));
+                }
+                const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+                const cleaned = rawText.replace(/```json|```/gi, '').trim();
+                const arr = JSON.parse(cleaned);
+                if (!Array.isArray(arr) || arr.length === 0) throw new Error('ไม่ได้รับรายการฉากที่ถูกต้อง');
+                sdScenes = arr.map(p => ({ prompt: String(p), status: 'pending' }));
+                renderShortDramaScenes();
+                saveShortDramaConfig();
+                setShortDramaLog(`✨ แตกบทสำเร็จ ${sdScenes.length} ฉาก!`);
+            } catch (err) {
+                setShortDramaLog('❌ Gemini ผิดพลาด: ' + String(err.message || err));
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        window.onPluginEvent = function(pluginId, eventType, payload) {
+            if (pluginId !== 'short_drama_flow') return;
+            payload = payload || {};
+            if (eventType === 'plugin_ready') {
+                setShortDramaLog('🟢 เชื่อมต่อ Google Flow สำเร็จ พร้อมรันคิวฉาก');
+            } else if (eventType === 'scene_status') {
+                const idx = payload.index;
+                if (typeof idx === 'number' && sdScenes[idx]) {
+                    sdScenes[idx].status = payload.status || 'pending';
+                    renderShortDramaScenes();
+                }
+                setShortDramaLog(`🎬 ฉาก #${(idx || 0) + 1}: ${payload.status || ''}`);
+            } else if (eventType === 'queue_completed') {
+                setShortDramaLog(`🎉 เสร็จสิ้นทั้งหมด ${payload.total || sdScenes.length} ฉาก! บันทึกใน Downloads/NovaShortDrama/`);
+            } else if (eventType === 'queue_error') {
+                setShortDramaLog(`❌ ฉาก #${(payload.index || 0) + 1}: ${payload.message || 'เกิดข้อผิดพลาด'}`);
+            } else if (eventType === 'selector_picked') {
+                setShortDramaLog(`🎯 บันทึก Selector (${payload.role}): ${payload.selector}`);
             }
         };
 

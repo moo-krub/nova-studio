@@ -122,6 +122,105 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
 }
 
+/// ทำความสะอาดชื่อโฟลเดอร์ให้ปลอดภัยบน Windows และป้องกัน path traversal / ชื่อสงวนของระบบ
+pub fn sanitize_folder_name(raw: &str) -> String {
+    let mut cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return "DefaultProject".to_string();
+    }
+    let upper = cleaned.to_ascii_uppercase();
+    let is_reserved = matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if is_reserved {
+        cleaned = format!("_{}", cleaned);
+    }
+    if cleaned.chars().count() > 80 {
+        cleaned.chars().take(80).collect()
+    } else {
+        cleaned
+    }
+}
+
+pub fn resolve_short_drama_save_dir(project_name: &str) -> PathBuf {
+    default_downloads_dir()
+        .join("NovaShortDrama")
+        .join(sanitize_folder_name(project_name))
+}
+
+pub fn resolve_safe_save_dir(raw_save_dir: &str) -> PathBuf {
+    let base = default_downloads_dir();
+    let mut out = base.clone();
+    let mut pushed = 0usize;
+    for part in raw_save_dir.split(['/', '\\']) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains(':') {
+            continue;
+        }
+        out.push(sanitize_folder_name(trimmed));
+        pushed += 1;
+        if pushed >= 4 {
+            break;
+        }
+    }
+    if pushed == 0 {
+        base
+    } else {
+        out
+    }
+}
+
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return Err(format!("Invalid base64 byte: {}", b)),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn save_base64_blob(data_base64: &str, filename: &str, save_dir: Option<PathBuf>) -> Result<PathBuf, String> {
+    let bytes = decode_base64_bytes(data_base64)?;
+    let dir = save_dir.unwrap_or_else(default_downloads_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("create_dir_all failed: {}", e))?;
+    let safe_name = sanitize_filename(filename);
+    let dest = unique_download_path(&dir.join(safe_name));
+    fs::write(&dest, &bytes).map_err(|e| format!("write failed: {}", e))?;
+    Ok(dest)
+}
+
 /// ดึงชื่อไฟล์จาก Header `Content-Disposition` (รองรับทั้ง `filename*=UTF-8''...` และ `filename="..."`)
 pub fn parse_content_disposition_filename(header: &str) -> Option<String> {
     let lower = header.to_ascii_lowercase();
@@ -154,15 +253,13 @@ fn percent_decode_utf8(input: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex, 16) {
                     out.push(val);
                     i += 3;
                     continue;
                 }
-            }
-        }
         out.push(bytes[i]);
         i += 1;
     }
@@ -215,16 +312,14 @@ fn attach_headers(
     req = req
         .header("User-Agent", CHROME_STEALTH_UA)
         .header("Accept", "*/*");
-    if let Some(r) = referer {
-        if !r.trim().is_empty() && !r.starts_with("about:") {
+    if let Some(r) = referer
+        && !r.trim().is_empty() && !r.starts_with("about:") {
             req = req.header("Referer", r);
         }
-    }
-    if let Some(c) = cookie_header {
-        if !c.trim().is_empty() {
+    if let Some(c) = cookie_header
+        && !c.trim().is_empty() {
             req = req.header("Cookie", c);
         }
-    }
     req
 }
 
@@ -257,16 +352,14 @@ fn probe_target(
         let status = res.status().as_u16();
         info.final_url = res.get_uri().to_string();
         if status < 400 {
-            if let Some(alt) = res.headers().get("alt-svc").and_then(|v| v.to_str().ok()) {
-                if alt.to_ascii_lowercase().contains("h3=") {
+            if let Some(alt) = res.headers().get("alt-svc").and_then(|v| v.to_str().ok())
+                && alt.to_ascii_lowercase().contains("h3=") {
                     info.alt_svc_h3 = true;
                 }
-            }
-            if let Some(ar) = res.headers().get("accept-ranges").and_then(|v| v.to_str().ok()) {
-                if ar.eq_ignore_ascii_case("bytes") {
+            if let Some(ar) = res.headers().get("accept-ranges").and_then(|v| v.to_str().ok())
+                && ar.eq_ignore_ascii_case("bytes") {
                     info.accept_ranges = true;
                 }
-            }
             if let Some(cl) = res.headers().get("content-length").and_then(|v| v.to_str().ok()) {
                 info.total_bytes = cl.trim().parse::<u64>().ok();
             }
@@ -294,21 +387,18 @@ fn probe_target(
             if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok()) {
                 info.total_bytes = parse_content_range_total(cr);
             }
-        } else if status < 400 {
-            if let Some(cl) = res.headers().get("content-length").and_then(|v| v.to_str().ok()) {
+        } else if status < 400
+            && let Some(cl) = res.headers().get("content-length").and_then(|v| v.to_str().ok()) {
                 info.total_bytes = cl.trim().parse::<u64>().ok();
             }
-        }
-        if info.cd_filename.is_none() {
-            if let Some(cd) = res.headers().get("content-disposition").and_then(|v| v.to_str().ok()) {
+        if info.cd_filename.is_none()
+            && let Some(cd) = res.headers().get("content-disposition").and_then(|v| v.to_str().ok()) {
                 info.cd_filename = parse_content_disposition_filename(cd);
             }
-        }
-        if info.content_type.is_empty() {
-            if let Some(ct) = res.headers().get("content-type").and_then(|v| v.to_str().ok()) {
+        if info.content_type.is_empty()
+            && let Some(ct) = res.headers().get("content-type").and_then(|v| v.to_str().ok()) {
                 info.content_type = ct.to_ascii_lowercase();
             }
-        }
     }
 
     info
@@ -345,11 +435,10 @@ pub fn parse_m3u8(playlist_text: &str, base_url: &str) -> Result<M3u8Kind, Strin
         } else if line.starts_with("#EXT-X-MAP:") {
             if let Some(uri_pos) = line.find("URI=\"") {
                 let tail = &line[uri_pos + 5..];
-                if let Some(end) = tail.find('"') {
-                    if let Ok(resolved) = base.join(&tail[..end]) {
+                if let Some(end) = tail.find('"')
+                    && let Ok(resolved) = base.join(&tail[..end]) {
                         init_url = Some(resolved.to_string());
                     }
-                }
             }
         } else if line.starts_with("#EXT-X-STREAM-INF:") {
             let bw = line
@@ -460,11 +549,10 @@ fn resolve_base_urls<'a>(node: roxmltree::Node<'a, 'a>, parent_base: &Url) -> Ur
     for child in node.children().filter(|c| c.has_tag_name("BaseURL")) {
         if let Some(txt) = child.text() {
             let trimmed = txt.trim();
-            if !trimmed.is_empty() {
-                if let Ok(joined) = cur.join(trimmed) {
+            if !trimmed.is_empty()
+                && let Ok(joined) = cur.join(trimmed) {
                     cur = joined;
                 }
-            }
         }
     }
     cur
@@ -597,7 +685,7 @@ pub fn parse_mpd(mpd_xml: &str, mpd_url: &str) -> Result<DashPlan, String> {
                 .ok_or_else(|| "ไม่พบ duration ใน SegmentTemplate".to_string())?;
             let seg_secs = (dur_ticks / timescale.max(1.0)).max(0.1);
             let total_segs = if mpd_dur_secs > 0.0 {
-                (mpd_dur_secs / seg_secs).ceil().max(1.0).min(10_000.0) as u64
+                (mpd_dur_secs / seg_secs).ceil().clamp(1.0, 10_000.0) as u64
             } else {
                 1
             };
@@ -1595,5 +1683,30 @@ mod tests {
                 "https://cdn.example.com/dash/1080p/seg-0003.m4s",
             ]
         );
+    }
+
+    #[test]
+    fn sanitize_folder_and_save_dir_prevent_traversal_and_reserved_names() {
+        assert_eq!(sanitize_folder_name(""), "DefaultProject");
+        assert_eq!(sanitize_folder_name(".."), "DefaultProject");
+        assert_eq!(sanitize_folder_name("CON"), "_CON");
+        assert_eq!(sanitize_folder_name("nul"), "_nul");
+        assert_eq!(sanitize_folder_name("ละครสั้น:EP1/Test*"), "ละครสั้น_EP1_Test_");
+
+        let safe = resolve_safe_save_dir("../../Windows/System32/NovaShortDrama/MyProject");
+        assert!(safe.ends_with(Path::new("Windows").join("System32").join("NovaShortDrama").join("MyProject")));
+        assert!(safe.starts_with(default_downloads_dir()));
+    }
+
+    #[test]
+    fn save_base64_blob_writes_exact_bytes_and_avoids_collisions() {
+        let out_dir = std::env::temp_dir().join(format!("nova_blob_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out_dir);
+        let b64 = "SGVsbG8gTm92YSBTdHVkaW8h"; // "Hello Nova Studio!"
+        let p1 = save_base64_blob(b64, "Scene_01.mp4", Some(out_dir.clone())).unwrap();
+        let p2 = save_base64_blob(b64, "Scene_01.mp4", Some(out_dir.clone())).unwrap();
+        assert_eq!(fs::read(&p1).unwrap(), b"Hello Nova Studio!");
+        assert_ne!(p1, p2);
+        let _ = fs::remove_dir_all(&out_dir);
     }
 }

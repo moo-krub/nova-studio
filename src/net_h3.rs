@@ -114,16 +114,14 @@ where
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
             )
             .header("accept", "*/*");
-        if let Some(ref r) = referer_owned {
-            if !r.trim().is_empty() && !r.starts_with("about:") {
+        if let Some(ref r) = referer_owned
+            && !r.trim().is_empty() && !r.starts_with("about:") {
                 req_builder = req_builder.header("referer", r.as_str());
             }
-        }
-        if let Some(ref c) = cookie_owned {
-            if !c.trim().is_empty() {
+        if let Some(ref c) = cookie_owned
+            && !c.trim().is_empty() {
                 req_builder = req_builder.header("cookie", c.as_str());
             }
-        }
 
         let req = req_builder
             .body(())

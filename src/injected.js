@@ -589,6 +589,35 @@
         }
     }, true);
 
+    // --- 🧩 Optional Plugin Event Bridge (Non-enumerable, __SECRET stays in closure) ---
+    if (!__NOVA_STRICT_SITE) {
+        try {
+            Object.defineProperty(window, '__novaPluginEmit', {
+                value: function(pluginId, eventType, payload) {
+                    postInternal('InternalPluginEvent', {
+                        plugin_id: String(pluginId || ''),
+                        event_type: String(eventType || ''),
+                        payload: payload === undefined ? {} : payload
+                    });
+                },
+                enumerable: false,
+                configurable: true,
+                writable: false
+            });
+            Object.defineProperty(window, '__novaPluginDisable', {
+                value: function(pluginId) {
+                    const reg = window.__novaPluginCleanups && window.__novaPluginCleanups[pluginId];
+                    if (typeof reg === 'function') {
+                        try { reg(); } catch (e) {}
+                    }
+                },
+                enumerable: false,
+                configurable: true,
+                writable: false
+            });
+        } catch (e) {}
+    }
+
     // Hide Nova helper properties from Object.keys(window) enumeration
     try {
         Object.keys(window).forEach(k => {

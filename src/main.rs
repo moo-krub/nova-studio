@@ -5,6 +5,7 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 mod downloader;
 mod net_h3;
+mod plugins;
 mod torrent;
 
 use std::{
@@ -124,6 +125,10 @@ struct PersistentData {
     auto_download_streams: bool,
     #[serde(default = "default_tab_layout")]
     tab_layout: String,
+    #[serde(default)]
+    plugins: HashMap<String, plugins::PluginSettings>,
+    #[serde(skip)]
+    chrome_hidden: bool,
 }
 
 fn default_tab_layout() -> String {
@@ -153,6 +158,8 @@ impl Default for PersistentData {
             bookmarks_bar: false,
             auto_download_streams: false,
             tab_layout: "horizontal".to_string(),
+            plugins: HashMap::new(),
+            chrome_hidden: false,
         }
     }
 }
@@ -234,11 +241,10 @@ fn init_storage_worker() {
 
 impl PersistentData {
     fn load() -> Self {
-        if let Ok(content) = fs::read_to_string(DATA_FILE) {
-            if let Ok(data) = serde_json::from_str::<PersistentData>(&content) {
+        if let Ok(content) = fs::read_to_string(DATA_FILE)
+            && let Ok(data) = serde_json::from_str::<PersistentData>(&content) {
                 return data;
             }
-        }
         Self::default()
     }
     fn save_direct(&self) {
@@ -290,6 +296,7 @@ enum UiCommand {
     ResetZoom,
     PrintPage,
     ToggleFullscreen,
+    InternalHtmlFullscreen { fullscreen: bool },
     ToggleDevTools,
     OpenCommandPalette,
     CheckForUpdates,
@@ -302,6 +309,7 @@ enum UiCommand {
     MoveTabById { id: usize, before_id: Option<usize> },
     ToggleBookmarksBar,
     ToggleSidePanel,
+    OpenPanelSection { section: String },
     ToggleZenMode,
     ToggleAlwaysOnTop,
     ToggleShadowMode { enable: bool },
@@ -332,11 +340,26 @@ enum UiCommand {
     ShowInFolder { path: String },
     OpenDownloadsFolder,
     ClearDownloads,
-    StartTurboDownload { url: String, filename: Option<String>, segments: Option<usize>, prefer_http3: Option<bool> },
+    StartTurboDownload {
+        url: String,
+        filename: Option<String>,
+        segments: Option<usize>,
+        prefer_http3: Option<bool>,
+        #[serde(default)]
+        save_dir: Option<String>,
+        #[serde(default)]
+        source_tab_id: Option<usize>,
+        #[serde(default)]
+        silent: bool,
+    },
     CancelDownload { id: String },
     ClearDetectedMedia,
     ScanPageMedia,
     ToggleAutoDownloadStreams,
+    // --- ระบบปลั๊กอินเสริม (Optional Plugins) ---
+    TogglePlugin { plugin_id: String, enabled: bool },
+    UpdatePluginConfig { plugin_id: String, config: serde_json::Value },
+    PluginCommand { plugin_id: String, command: String, payload: serde_json::Value },
     // --- คำสั่ง AI Agent ---
     EvalJs { script: String },
     AiHighlightElements { show: bool },
@@ -358,6 +381,7 @@ enum UiCommand {
     InternalTranslateRequest { text: String, secret: Option<String> },
     InternalTranslateResult { translated: String },
     InternalLoadState { id: usize, loading: bool },
+    InternalPluginEvent { plugin_id: String, event_type: String, payload: serde_json::Value, secret: Option<String>, #[serde(default)] tab_id: Option<usize> },
     InternalDownloadStarted { url: String, path: String },
     InternalDownloadCompleted { url: String, path: String, success: bool },
     InternalTurboStarted { id: String, file_name: String, url: String, path: String, total_bytes: u64, mode: String },
@@ -401,17 +425,17 @@ fn register_default_browser() -> Result<(), String> {
     let exe_str = exe_path.to_string_lossy().to_string();
 
     let commands = [
-        format!(r#"reg add "HKCU\Software\Classes\NovaStudio.HTML" /ve /d "Nova Studio HTML Document" /f"#),
+        r#"reg add "HKCU\Software\Classes\NovaStudio.HTML" /ve /d "Nova Studio HTML Document" /f"#.to_string(),
         format!(r#"reg add "HKCU\Software\Classes\NovaStudio.HTML\DefaultIcon" /ve /d "\"{}\",0" /f"#, exe_str),
         format!(r#"reg add "HKCU\Software\Classes\NovaStudio.HTML\shell\open\command" /ve /d "\"\"{}\"\" \"%1\"" /f"#, exe_str),
-        format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio" /ve /d "Nova Studio" /f"#),
+        r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio" /ve /d "Nova Studio" /f"#.to_string(),
         format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\DefaultIcon" /ve /d "\"{}\",0" /f"#, exe_str),
         format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\shell\open\command" /ve /d "\"\"{}\"\"" /f"#, exe_str),
-        format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /v "ApplicationName" /d "Nova Studio" /f"#),
-        format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /v "ApplicationDescription" /d "Nova Studio — 2027 Spatial Web Browser" /f"#),
-        format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities\URLAssociations" /v "http" /d "NovaStudio.HTML" /f"#),
-        format!(r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities\URLAssociations" /v "https" /d "NovaStudio.HTML" /f"#),
-        format!(r#"reg add "HKCU\Software\RegisteredApplications" /v "NovaStudio" /d "Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /f"#),
+        r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /v "ApplicationName" /d "Nova Studio" /f"#.to_string(),
+        r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /v "ApplicationDescription" /d "Nova Studio — 2027 Spatial Web Browser" /f"#.to_string(),
+        r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities\URLAssociations" /v "http" /d "NovaStudio.HTML" /f"#.to_string(),
+        r#"reg add "HKCU\Software\Clients\StartMenuInternet\NovaStudio\Capabilities\URLAssociations" /v "https" /d "NovaStudio.HTML" /f"#.to_string(),
+        r#"reg add "HKCU\Software\RegisteredApplications" /v "NovaStudio" /d "Software\Clients\StartMenuInternet\NovaStudio\Capabilities" /f"#.to_string(),
     ];
 
     for cmd in commands {
@@ -485,9 +509,40 @@ fn hook_allow_all_certificates(webview: &wry::WebView) {
 #[cfg(not(windows))]
 fn hook_allow_all_certificates(_webview: &wry::WebView) {}
 
+#[cfg(windows)]
+fn hook_fullscreen_listener(
+    webview: &wry::WebView,
+    proxy: tao::event_loop::EventLoopProxy<UiCommand>,
+) {
+    use webview2_com::ContainsFullScreenElementChangedEventHandler;
+    let core = webview.webview();
+    let mut token = 0i64;
+    let _ = unsafe {
+        core.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                let mut contains = windows_core::BOOL(0);
+                if let Some(wv) = sender {
+                    let _ = wv.ContainsFullScreenElement(&mut contains);
+                }
+                let _ = proxy.send_event(UiCommand::InternalHtmlFullscreen {
+                    fullscreen: contains.as_bool(),
+                });
+                Ok(())
+            })),
+            &mut token,
+        )
+    };
+}
+
+#[cfg(not(windows))]
+fn hook_fullscreen_listener(
+    _webview: &wry::WebView,
+    _proxy: tao::event_loop::EventLoopProxy<UiCommand>,
+) {}
+
 fn main() -> wry::Result<()> {
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(parent) = current_exe.parent() {
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(parent) = current_exe.parent() {
             // ล้างไฟล์สำรองทุกตัว (*.old, *.old.<timestamp>) ที่ไม่ถูกโปรเซสอื่นล็อกอยู่
             let old_prefix = format!("{}.old", current_exe.file_name().unwrap_or_default().to_string_lossy());
             if let Ok(entries) = std::fs::read_dir(parent) {
@@ -500,7 +555,6 @@ fn main() -> wry::Result<()> {
             let tmp_file = parent.join("nova_update_tmp.exe");
             let _ = std::fs::remove_file(tmp_file);
         }
-    }
 
     let sandbox_gpu_flags = concat!(
         "--ignore-gpu-blocklist ",
@@ -545,7 +599,7 @@ fn main() -> wry::Result<()> {
             "--shadow" | "--dark" => start_in_shadow = true,
             "--url" => { if i + 1 < args.len() { initial_cli_url = Some(args[i + 1].clone()); i += 1; } }
             "--port" => { if i + 1 < args.len() { agent_port = args[i + 1].parse().unwrap_or(9224); i += 1; } }
-            "--token" => { if i + 1 < args.len() { api_token = Some(args[i + 1].clone()); i += 1; } }
+            "--token" if i + 1 < args.len() => { api_token = Some(args[i + 1].clone()); i += 1; }
             _ => {}
         }
         i += 1;
@@ -659,6 +713,7 @@ fn main() -> wry::Result<()> {
     let mut zen_mode = false;
     let mut always_on_top = false;
     let mut is_fullscreen = false;
+    let mut html_fullscreen = false;
     let mut ui_modal_open = false;
     let mut download_cancels: HashMap<String, Arc<AtomicBool>> = HashMap::new();
     let mut next_dl_seq: u64 = 1;
@@ -858,6 +913,7 @@ fn main() -> wry::Result<()> {
                         match webview_res {
                             Ok(webview) => {
                                 hook_allow_all_certificates(&webview);
+                                hook_fullscreen_listener(&webview, proxy.clone());
                                 let default_title = if is_incognito { "🕵️ แท็บไร้ตัวตน" } else { "แท็บใหม่" };
                                 tabs.insert(
                                     id,
@@ -949,7 +1005,7 @@ fn main() -> wry::Result<()> {
                         let safe = toast.replace('\\', "\\\\").replace('"', "\\\"");
                         let _ = ui_webview.evaluate_script(&format!("window.showToast && window.showToast(\"{}\");", safe));
                     }
-                    UiCommand::StartTurboDownload { url, filename, segments, prefer_http3 } => {
+                    UiCommand::StartTurboDownload { url, filename, segments, prefer_http3, save_dir, source_tab_id, silent } => {
                         let clean_url = url.trim().to_string();
                         let is_magnet_or_torrent = torrent::is_torrent_or_magnet(&clean_url);
                         let is_http = clean_url.starts_with("http://") || clean_url.starts_with("https://");
@@ -958,11 +1014,17 @@ fn main() -> wry::Result<()> {
                             next_dl_seq += 1;
                             let segs = segments.unwrap_or(8).clamp(1, 16);
                             let use_h3 = prefer_http3.unwrap_or(false);
+                            let target_save_dir = save_dir
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(downloader::resolve_safe_save_dir);
 
                             let mut referer: Option<String> = None;
                             let mut cookie_header: Option<String> = None;
                             if is_http {
-                                if let Some(tab) = tabs.get(&active_tab_id) {
+                                let lookup_tab_id = source_tab_id.unwrap_or(active_tab_id);
+                                if let Some(tab) = tabs.get(&lookup_tab_id).or_else(|| tabs.get(&active_tab_id)) {
                                     if !tab.url.is_empty() && !tab.url.starts_with("about:") {
                                         referer = Some(tab.url.clone());
                                     }
@@ -1009,13 +1071,17 @@ fn main() -> wry::Result<()> {
 
                             let cancel_flag = Arc::new(AtomicBool::new(false));
                             download_cancels.insert(dl_id.clone(), Arc::clone(&cancel_flag));
-                            side_panel_open = true;
-                            sync_all_views(
-                                &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
-                                &current_workspace, win_size.width, win_size.height,
-                                tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
-                            );
-                            let _ = panel_webview.evaluate_script("window.switchSection && window.switchSection('dl');");
+                            if !silent {
+                                side_panel_open = true;
+                                sync_all_views(
+                                    &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                                    &current_workspace, win_size.width, win_size.height,
+                                    tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                                );
+                                let _ = panel_webview.evaluate_script("window.switchSection && window.switchSection('dl');");
+                            } else if side_panel_open {
+                                push_downloads_to_panel(&panel_webview, &storage, &ai_bridge);
+                            }
 
                             let proxy_tb = proxy.clone();
                             let forward_event = move |ev: downloader::TurboEvent| match ev {
@@ -1032,7 +1098,7 @@ fn main() -> wry::Result<()> {
 
                             if is_magnet_or_torrent {
                                 thread::spawn(move || {
-                                    torrent::run_torrent_download(dl_id, clean_url, None, cancel_flag, forward_event);
+                                    torrent::run_torrent_download(dl_id, clean_url, target_save_dir, cancel_flag, forward_event);
                                 });
                             } else {
                                 thread::spawn(move || {
@@ -1045,7 +1111,7 @@ fn main() -> wry::Result<()> {
                                             cookie_header,
                                             segments: segs,
                                             prefer_http3: use_h3,
-                                            save_dir: None,
+                                            save_dir: target_save_dir,
                                         },
                                         cancel_flag,
                                         forward_event,
@@ -1168,12 +1234,201 @@ fn main() -> wry::Result<()> {
                     UiCommand::InternalLoadState { id, loading } => {
                         if let Some(t) = tabs.get_mut(&id) {
                             t.loading = loading;
+                            if !loading {
+                                inject_matching_plugins_for_tab(t, &storage);
+                            }
                         }
                         sync_all_views(
                             &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
                             &current_workspace, win_size.width, win_size.height,
                             tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
                         );
+                    }
+                    UiCommand::TogglePlugin { plugin_id, enabled } => {
+                        if let Some(manifest) = plugins::find_plugin(&plugin_id) {
+                            storage.plugins.entry(plugin_id.clone()).or_default().enabled = enabled;
+                            queue_save_debounced(storage.clone());
+                            for tab in tabs.values() {
+                                if plugins::host_matches_patterns(&tab.url, manifest.host_patterns) {
+                                    if enabled {
+                                        inject_plugin_into_tab(tab, manifest, &storage);
+                                    } else {
+                                        let id_json = serde_json::to_string(&plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+                                        let _ = tab.webview.evaluate_script(&format!(
+                                            "window.__novaPluginDisable && window.__novaPluginDisable({});",
+                                            id_json
+                                        ));
+                                    }
+                                }
+                            }
+                            sync_all_views(
+                                &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                                &current_workspace, win_size.width, win_size.height,
+                                tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                            );
+                        }
+                    }
+                    UiCommand::UpdatePluginConfig { plugin_id, config } => {
+                        if let Some(manifest) = plugins::find_plugin(&plugin_id) {
+                            storage.plugins.entry(plugin_id.clone()).or_default().config = config.clone();
+                            queue_save_debounced(storage.clone());
+                            let enabled = storage.plugins.get(&plugin_id).is_some_and(|s| s.enabled);
+                            if enabled {
+                                let id_json = serde_json::to_string(&plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+                                let cfg_json = serde_json::to_string(&config).unwrap_or_else(|_| "{}".to_string());
+                                for tab in tabs.values() {
+                                    if plugins::host_matches_patterns(&tab.url, manifest.host_patterns) {
+                                        let _ = tab.webview.evaluate_script(&format!(
+                                            "window.__novaPluginOnConfig && window.__novaPluginOnConfig({}, {});",
+                                            id_json, cfg_json
+                                        ));
+                                    }
+                                }
+                            }
+                            sync_all_views(
+                                &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                                &current_workspace, win_size.width, win_size.height,
+                                tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                            );
+                        }
+                    }
+                    UiCommand::PluginCommand { plugin_id, command, payload } => {
+                        if let Some(manifest) = plugins::find_plugin(&plugin_id) {
+                            let enabled = storage.plugins.get(&plugin_id).is_some_and(|s| s.enabled);
+                            if enabled {
+                                let id_json = serde_json::to_string(&plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+                                let cmd_json = serde_json::to_string(&command).unwrap_or_else(|_| "\"\"".to_string());
+                                let pay_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                                let target_tab = tabs
+                                    .get(&active_tab_id)
+                                    .filter(|t| plugins::host_matches_patterns(&t.url, manifest.host_patterns))
+                                    .or_else(|| tabs.values().find(|t| plugins::host_matches_patterns(&t.url, manifest.host_patterns)));
+                                if let Some(tab) = target_tab {
+                                    let _ = tab.webview.evaluate_script(&format!(
+                                        "window.__novaPluginOnCommand && window.__novaPluginOnCommand({}, {}, {});",
+                                        id_json, cmd_json, pay_json
+                                    ));
+                                } else {
+                                    let _ = ui_webview.evaluate_script(
+                                        "window.showToast && window.showToast('⚠️ กรุณาเปิดหน้าเว็บ flow.google.com ก่อนสั่งงานปลั๊กอิน');"
+                                    );
+                                }
+                            } else {
+                                let _ = ui_webview.evaluate_script(
+                                    "window.showToast && window.showToast('⚠️ กรุณาเปิดสวิตช์ปลั๊กอินก่อนใช้งาน');"
+                                );
+                            }
+                        }
+                    }
+                    UiCommand::InternalPluginEvent { plugin_id, event_type, payload, tab_id, .. } => {
+                        if event_type == "scene_media_ready" {
+                            if let Some(url) = payload.get("url").and_then(|v| v.as_str()) {
+                                let filename = payload.get("filename").and_then(|v| v.as_str()).map(str::to_string);
+                                let project_name = payload
+                                    .get("projectName")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("ShortDrama_01");
+                                let save_dir = format!("NovaShortDrama/{}", downloader::sanitize_folder_name(project_name));
+                                let _ = proxy.send_event(UiCommand::StartTurboDownload {
+                                    url: url.to_string(),
+                                    filename,
+                                    segments: Some(4),
+                                    prefer_http3: None,
+                                    save_dir: Some(save_dir),
+                                    source_tab_id: Some(tab_id.unwrap_or(active_tab_id)),
+                                    silent: true,
+                                });
+                            }
+                        } else if event_type == "scene_blob_ready" {
+                            if let (Some(b64), Some(fname)) = (
+                                payload.get("data_base64").and_then(|v| v.as_str()),
+                                payload.get("filename").and_then(|v| v.as_str()),
+                            ) {
+                                let project_name = payload
+                                    .get("projectName")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("ShortDrama_01");
+                                let target_dir = downloader::resolve_short_drama_save_dir(project_name);
+                                let b64_owned = b64.to_string();
+                                let fname_owned = fname.to_string();
+                                let proxy_blob = proxy.clone();
+                                let dl_id = format!("blob_{}", next_dl_seq);
+                                next_dl_seq += 1;
+                                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                                storage.downloads.insert(0, DownloadItem {
+                                    id: dl_id.clone(),
+                                    file_name: downloader::sanitize_filename(&fname_owned),
+                                    url: "blob:short-drama".to_string(),
+                                    path: String::new(),
+                                    status: "downloading".to_string(),
+                                    timestamp: now,
+                                    downloaded_bytes: 0,
+                                    total_bytes: 0,
+                                    pct: 0,
+                                    speed_bps: 0,
+                                    mode: "Short Drama Blob".to_string(),
+                                    message: "กำลังบันทึกวิดีโอ...".into(),
+                                });
+                                if side_panel_open {
+                                    push_downloads_to_panel(&panel_webview, &storage, &ai_bridge);
+                                }
+                                thread::spawn(move || {
+                                    match downloader::save_base64_blob(&b64_owned, &fname_owned, Some(target_dir)) {
+                                        Ok(saved_path) => {
+                                            let path_str = saved_path.display().to_string();
+                                            let saved_name = saved_path
+                                                .file_name()
+                                                .map(|s| s.to_string_lossy().to_string())
+                                                .unwrap_or(fname_owned);
+                                            let _ = proxy_blob.send_event(UiCommand::InternalTurboFinished {
+                                                id: dl_id,
+                                                success: true,
+                                                file_name: saved_name,
+                                                path: path_str,
+                                                message: "บันทึกฉากสำเร็จ".into(),
+                                            });
+                                        }
+                                        Err(e) => {
+                                            let _ = proxy_blob.send_event(UiCommand::InternalTurboFinished {
+                                                id: dl_id,
+                                                success: false,
+                                                file_name: fname_owned,
+                                                path: String::new(),
+                                                message: e,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                        } else if event_type == "selector_picked"
+                            && let (Some(role), Some(sel)) = (
+                                payload.get("role").and_then(|v| v.as_str()),
+                                payload.get("selector").and_then(|v| v.as_str()),
+                            ) {
+                                let entry = storage.plugins.entry(plugin_id.clone()).or_default();
+                                if !entry.config.is_object() {
+                                    entry.config = serde_json::json!({});
+                                }
+                                if let Some(obj) = entry.config.as_object_mut() {
+                                    let sels = obj.entry("selectors").or_insert_with(|| serde_json::json!({}));
+                                    if let Some(sels_obj) = sels.as_object_mut() {
+                                        sels_obj.insert(role.to_string(), serde_json::Value::String(sel.to_string()));
+                                    }
+                                }
+                                queue_save_debounced(storage.clone());
+                                sync_all_views(
+                                    &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                                    &current_workspace, win_size.width, win_size.height,
+                                    tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                                );
+                            }
+                        let id_json = serde_json::to_string(&plugin_id).unwrap_or_else(|_| "\"\"".to_string());
+                        let ev_json = serde_json::to_string(&event_type).unwrap_or_else(|_| "\"\"".to_string());
+                        let pay_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                        let _ = panel_webview.evaluate_script(&format!(
+                            "window.onPluginEvent && window.onPluginEvent({}, {}, {});",
+                            id_json, ev_json, pay_json
+                        ));
                     }
                     UiCommand::OpenDownloadedFile { path } => {
                         if !path.is_empty() && PathBuf::from(&path).exists() {
@@ -1259,6 +1514,13 @@ fn main() -> wry::Result<()> {
                     }
 
                     UiCommand::SwitchWorkspace { workspace } => {
+                        if html_fullscreen {
+                            html_fullscreen = false;
+                            storage.chrome_hidden = is_fullscreen;
+                            if !is_fullscreen {
+                                window.set_fullscreen(None);
+                            }
+                        }
                         current_workspace = workspace;
                         storage.active_workspace = current_workspace.clone();
                         if let Some(&first_id) = tab_order.iter().rev().find(|&&id| {
@@ -1281,6 +1543,13 @@ fn main() -> wry::Result<()> {
                     }
 
                     UiCommand::SwitchTab { id } => {
+                        if html_fullscreen && id != active_tab_id {
+                            html_fullscreen = false;
+                            storage.chrome_hidden = is_fullscreen;
+                            if !is_fullscreen {
+                                window.set_fullscreen(None);
+                            }
+                        }
                         if let Some(tab) = tabs.get_mut(&id) {
                             if tab.hibernated {
                                 tab.hibernated = false;
@@ -1302,15 +1571,14 @@ fn main() -> wry::Result<()> {
                     }
 
                     UiCommand::HibernateTab { id } => {
-                        if let Some(tab) = tabs.get_mut(&id) {
-                            if !tab.hibernated {
+                        if let Some(tab) = tabs.get_mut(&id)
+                            && !tab.hibernated {
                                 tab.hibernated = true;
                                 if !tab.title.starts_with("❄️ ") {
                                     tab.title = format!("❄️ {}", tab.title);
                                 }
                                 let _ = tab.webview.load_html("<html><body style='background:#09090b;color:#71717a;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;'><h2>❄️ แช่แข็งแท็บคืนค่า RAM & VRAM แล้ว</h2></body></html>");
                             }
-                        }
                         sync_all_views(
                             &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
                             &current_workspace, win_size.width, win_size.height,
@@ -1347,12 +1615,18 @@ fn main() -> wry::Result<()> {
                             }
                         } else if tabs.remove(&id).is_some() {
                             tab_order.retain(|&x| x != id);
-                            if active_tab_id == id {
-                                if let Some(&next_id) = tab_order.iter().rev().find(|&&tid| {
+                            if active_tab_id == id
+                                && let Some(&next_id) = tab_order.iter().rev().find(|&&tid| {
                                     tabs.get(&tid).map(|t| t.workspace == current_workspace).unwrap_or(false)
                                 }) {
                                     active_tab_id = next_id;
                                 }
+                        }
+                        if html_fullscreen && id == active_tab_id {
+                            html_fullscreen = false;
+                            storage.chrome_hidden = is_fullscreen;
+                            if !is_fullscreen {
+                                window.set_fullscreen(None);
                             }
                         }
                         sync_all_views(
@@ -1412,11 +1686,33 @@ fn main() -> wry::Result<()> {
                     }
                     UiCommand::ToggleFullscreen => {
                         is_fullscreen = !is_fullscreen;
-                        if is_fullscreen {
+                        storage.chrome_hidden = is_fullscreen || html_fullscreen;
+                        if storage.chrome_hidden {
                             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
                         } else {
                             window.set_fullscreen(None);
                         }
+                        let ws = window.inner_size().to_logical::<f64>(window.scale_factor());
+                        sync_all_views(
+                            &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                            &current_workspace, ws.width, ws.height,
+                            tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                        );
+                    }
+                    UiCommand::InternalHtmlFullscreen { fullscreen } => {
+                        html_fullscreen = fullscreen;
+                        storage.chrome_hidden = is_fullscreen || html_fullscreen;
+                        if html_fullscreen {
+                            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                        } else if !is_fullscreen {
+                            window.set_fullscreen(None);
+                        }
+                        let ws = window.inner_size().to_logical::<f64>(window.scale_factor());
+                        sync_all_views(
+                            &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                            &current_workspace, ws.width, ws.height,
+                            tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                        );
                     }
                     UiCommand::ToggleDevTools => {
                         if let Some(t) = tabs.get(&active_tab_id) {
@@ -1478,7 +1774,7 @@ fn main() -> wry::Result<()> {
                             });
 
                             let download_res = std::process::Command::new("curl.exe")
-                                .args(&["-L", "--fail", "-sS", "-o", temp_download.to_string_lossy().as_ref(), &download_url])
+                                .args(["-L", "--fail", "-sS", "-o", temp_download.to_string_lossy().as_ref(), &download_url])
                                 .status();
 
                             let mut ok = download_res.map(|s| s.success()).unwrap_or(false);
@@ -1494,7 +1790,7 @@ fn main() -> wry::Result<()> {
                                     download_url, temp_download.to_string_lossy()
                                 );
                                 let ps_status = std::process::Command::new("powershell.exe")
-                                    .args(&["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
+                                    .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
                                     .status();
                                 ok = ps_status.map(|s| s.success()).unwrap_or(false);
                             }
@@ -1609,6 +1905,19 @@ fn main() -> wry::Result<()> {
                         if side_panel_open {
                             let _ = proxy.send_event(UiCommand::RequestPageExtract);
                         }
+                    }
+                    UiCommand::OpenPanelSection { section } => {
+                        side_panel_open = true;
+                        sync_all_views(
+                            &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
+                            &current_workspace, win_size.width, win_size.height,
+                            tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
+                        );
+                        let sec_json = serde_json::to_string(&section).unwrap_or_else(|_| "\"vtabs\"".to_string());
+                        let _ = panel_webview.evaluate_script(&format!(
+                            "window.switchSection && window.switchSection({});",
+                            sec_json
+                        ));
                     }
                     UiCommand::ToggleZenMode => {
                         zen_mode = !zen_mode;
@@ -1815,8 +2124,8 @@ fn main() -> wry::Result<()> {
                     }
 
                     UiCommand::AddBookmark => {
-                        if let Some(t) = tabs.get(&active_tab_id) {
-                            if !t.url.is_empty() {
+                        if let Some(t) = tabs.get(&active_tab_id)
+                            && !t.url.is_empty() {
                                 let short_title: String = t.title.chars().take(18).collect();
                                 storage.bookmarks.push(BookmarkItem {
                                     title: short_title,
@@ -1828,7 +2137,6 @@ fn main() -> wry::Result<()> {
                                     tiling_mode, side_panel_open, zen_mode, ui_modal_open, &mut storage, always_on_top, &ai_bridge, &blocked_counter,
                                 );
                             }
-                        }
                     }
                     UiCommand::RemoveBookmark { index } => {
                         if index < storage.bookmarks.len() {
@@ -1917,11 +2225,10 @@ fn main() -> wry::Result<()> {
                             if !tab.hibernated {
                                 tab.title = if title.trim().is_empty() { "แท็บใหม่".to_string() } else { title.clone() };
                             }
-                            if let Some(first_hist) = storage.history.first_mut() {
-                                if first_hist.url == tab.url && !title.trim().is_empty() {
+                            if let Some(first_hist) = storage.history.first_mut()
+                                && first_hist.url == tab.url && !title.trim().is_empty() {
                                     first_hist.title = title;
                                 }
-                            }
                             sync_all_views(
                                 &ui_webview, &panel_webview, &tabs, &tab_order, active_tab_id,
                                 &current_workspace, win_size.width, win_size.height,
@@ -1974,8 +2281,8 @@ fn main() -> wry::Result<()> {
                     UiCommand::InternalMediaDetected { id, url, media_type, title, page_url, .. } => {
                         let mut is_new = false;
                         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-                        if let Ok(mut guard) = ai_bridge.0.lock() {
-                            if !guard.detected_media.iter().any(|m| m.url == url) {
+                        if let Ok(mut guard) = ai_bridge.0.lock()
+                            && !guard.detected_media.iter().any(|m| m.url == url) {
                                 is_new = true;
                                 guard.detected_media.insert(0, DetectedMediaItem {
                                     url: url.clone(),
@@ -1989,7 +2296,6 @@ fn main() -> wry::Result<()> {
                                     guard.detected_media.truncate(40);
                                 }
                             }
-                        }
                         if is_new
                             && storage.auto_download_streams
                             && (media_type == "HLS" || media_type == "DASH")
@@ -2000,6 +2306,9 @@ fn main() -> wry::Result<()> {
                                 filename: None,
                                 segments: Some(8),
                                 prefer_http3: None,
+                                save_dir: None,
+                                source_tab_id: None,
+                                silent: false,
                             });
                         } else if side_panel_open {
                             push_downloads_to_panel(&panel_webview, &storage, &ai_bridge);
@@ -2014,15 +2323,14 @@ fn main() -> wry::Result<()> {
                                 Ok(mut res) => {
                                     let body = res.body_mut().read_to_string().unwrap_or_default();
                                     let mut translated = String::new();
-                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
-                                        if let Some(segments) = v.get(0).and_then(|s| s.as_array()) {
+                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body)
+                                        && let Some(segments) = v.get(0).and_then(|s| s.as_array()) {
                                             for seg in segments {
                                                 if let Some(part) = seg.get(0).and_then(|p| p.as_str()) {
                                                     translated.push_str(part);
                                                 }
                                             }
                                         }
-                                    }
                                     if translated.is_empty() {
                                         String::from("⚠️ แปลไม่สำเร็จ (รูปแบบ response ไม่ตรง)")
                                     } else {
@@ -2063,8 +2371,8 @@ fn save_session_snapshot(
     let mut active_idx = 0;
 
     for &id in tab_order {
-        if let Some(t) = tabs.get(&id) {
-            if !t.incognito {
+        if let Some(t) = tabs.get(&id)
+            && !t.incognito {
                 if id == active_id {
                     active_idx = saved.len();
                 }
@@ -2075,7 +2383,6 @@ fn save_session_snapshot(
                     pinned: t.pinned,
                 });
             }
-        }
     }
 
     if !saved.is_empty() || persist_to_disk {
@@ -2133,6 +2440,9 @@ fn build_tab_webview<'a>(
                     filename: None,
                     segments: Some(8),
                     prefer_http3: None,
+                    save_dir: None,
+                    source_tab_id: None,
+                    silent: false,
                 });
                 return false;
             }
@@ -2156,6 +2466,9 @@ fn build_tab_webview<'a>(
                     filename: None,
                     segments: Some(8),
                     prefer_http3: None,
+                    save_dir: None,
+                    source_tab_id: None,
+                    silent: false,
                 });
                 return wry::NewWindowResponse::Deny;
             }
@@ -2204,14 +2517,18 @@ fn build_tab_webview<'a>(
             });
         })
         .with_ipc_handler(move |req| {
-            if let Ok(internal_cmd) = serde_json::from_str::<UiCommand>(req.body()) {
+            if let Ok(mut internal_cmd) = serde_json::from_str::<UiCommand>(req.body()) {
+                if let UiCommand::InternalPluginEvent { ref mut tab_id, .. } = internal_cmd {
+                    *tab_id = Some(id);
+                }
                 let allowed = match &internal_cmd {
                     UiCommand::InternalUrlChanged { secret, .. }
                     | UiCommand::InternalPageExtracted { secret, .. }
                     | UiCommand::InternalAdBlocked { secret, .. }
                     | UiCommand::InternalMediaDetected { secret, .. }
                     | UiCommand::InternalTranslateRequest { secret, .. }
-                    | UiCommand::InternalSaveOfflineHtml { secret, .. } => {
+                    | UiCommand::InternalSaveOfflineHtml { secret, .. }
+                    | UiCommand::InternalPluginEvent { secret, .. } => {
                         secret.as_deref() == Some(expected_secret.as_str())
                     }
                     UiCommand::NewTab { .. }
@@ -2263,6 +2580,31 @@ fn build_tab_webview<'a>(
     builder.build_as_child(window)
 }
 
+fn inject_plugin_into_tab(tab: &Tab, manifest: &plugins::PluginManifest, storage: &PersistentData) {
+    let cfg = storage
+        .plugins
+        .get(manifest.id)
+        .map(|s| s.config.clone())
+        .filter(|v| !v.is_null())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let id_json = serde_json::to_string(manifest.id).unwrap_or_else(|_| "\"\"".to_string());
+    let cfg_json = serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".to_string());
+    let wrapped = format!(
+        "window.__novaPluginConfigs = window.__novaPluginConfigs || {{}}; Object.defineProperty(window.__novaPluginConfigs, {}, {{ value: {}, configurable: true, writable: true, enumerable: false }});\n{}",
+        id_json, cfg_json, manifest.script
+    );
+    let _ = tab.webview.evaluate_script(&wrapped);
+}
+
+fn inject_matching_plugins_for_tab(tab: &Tab, storage: &PersistentData) {
+    for manifest in plugins::builtin_plugins() {
+        let enabled = storage.plugins.get(manifest.id).is_some_and(|s| s.enabled);
+        if enabled && plugins::host_matches_patterns(&tab.url, manifest.host_patterns) {
+            inject_plugin_into_tab(tab, manifest, storage);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_all_views(
     ui_webview: &WebView,
@@ -2284,20 +2626,35 @@ fn sync_all_views(
 ) {
     save_session_snapshot(storage, tabs, tab_order, current_workspace, active_id, blocked_counter, false);
 
-    let ui_h = if ui_modal_open { win_height } else if zen_mode { UI_HEIGHT_ZEN } else { UI_HEIGHT_NORMAL };
-    let normal_ui_h = if zen_mode { UI_HEIGHT_ZEN } else { UI_HEIGHT_NORMAL };
+    let hide_chrome = storage.chrome_hidden && !ui_modal_open;
+    let ui_h = if ui_modal_open {
+        win_height
+    } else if hide_chrome {
+        0.0
+    } else if zen_mode {
+        UI_HEIGHT_ZEN
+    } else {
+        UI_HEIGHT_NORMAL
+    };
+    let normal_ui_h = if hide_chrome {
+        0.0
+    } else if zen_mode {
+        UI_HEIGHT_ZEN
+    } else {
+        UI_HEIGHT_NORMAL
+    };
     let content_height = (win_height - normal_ui_h).max(0.0);
 
     let _ = ui_webview.set_bounds(Rect {
         position: LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(win_width, ui_h).into(),
+        size: LogicalSize::new(if hide_chrome { 0.0 } else { win_width }, ui_h).into(),
     });
-    let _ = ui_webview.set_visible(true);
+    let _ = ui_webview.set_visible(!hide_chrome);
     if ui_modal_open {
         let _ = ui_webview.focus();
     }
 
-    let avail_width = if panel_open && !ui_modal_open {
+    let avail_width = if panel_open && !ui_modal_open && !hide_chrome {
         let pw = PANEL_WIDTH.min(win_width * 0.45);
         let _ = panel_webview.set_bounds(Rect {
             position: LogicalPosition::new(win_width - pw, normal_ui_h).into(),
@@ -2396,6 +2753,7 @@ fn sync_all_views(
     }
 
     let active_zoom = tabs.get(&active_id).map(|t| t.zoom_level).unwrap_or(1.0);
+    let plugin_states = plugins::build_runtime_states(&storage.plugins, &active_url);
     let state = serde_json::json!({
         "tabs": tab_list,
         "workspace": current_workspace,
@@ -2415,6 +2773,7 @@ fn sync_all_views(
         "theme": storage.theme,
         "tabLayout": storage.tab_layout,
         "ramSavedMb": tabs.values().filter(|t| t.hibernated).count() * 250,
+        "plugins": plugin_states,
     });
 
     let _ = ui_webview.evaluate_script(&format!("window.renderBrowserState && window.renderBrowserState({});", state));
@@ -2437,6 +2796,7 @@ fn sync_all_views(
             "tabLayout": storage.tab_layout,
             "workspace": current_workspace,
             "ramSavedMb": hib_count * 250,
+            "plugins": plugin_states,
         });
         let _ = panel_webview.evaluate_script(&format!("window.renderPanelData && window.renderPanelData({});", panel_data));
     }
@@ -2523,12 +2883,11 @@ fn start_ai_agent_server(
                     continue;
                 }
 
-                if let Some(ref req_tok) = required_token {
-                    if provided_token.as_deref() != Some(req_tok.as_str()) {
+                if let Some(ref req_tok) = required_token
+                    && provided_token.as_deref() != Some(req_tok.as_str()) {
                         let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"Unauthorized\"}");
                         continue;
                     }
-                }
 
                 if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(body) {
                     if json_val.get("jsonrpc").is_some() {
@@ -2569,7 +2928,7 @@ fn start_ai_agent_server(
                                             let fname = args["filename"].as_str().map(str::to_string);
                                             let segs = args["segments"].as_u64().map(|n| n as usize);
                                             let h3 = args["prefer_http3"].as_bool();
-                                            let _ = proxy.send_event(UiCommand::StartTurboDownload { url: u.to_string(), filename: fname, segments: segs, prefer_http3: h3 });
+                                            let _ = proxy.send_event(UiCommand::StartTurboDownload { url: u.to_string(), filename: fname, segments: segs, prefer_http3: h3, save_dir: None, source_tab_id: None, silent: false });
                                             reply_text = format!("⚡ เริ่มดาวน์โหลด Turbo แล้ว: {}", u);
                                         }
                                     }

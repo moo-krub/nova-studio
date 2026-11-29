@@ -144,8 +144,8 @@ pub fn run_torrent_download<F>(
             }
 
             let stats = handle.stats();
-            if let Some(real_name) = handle.name() {
-                if real_name != last_name {
+            if let Some(real_name) = handle.name()
+                && real_name != last_name {
                     last_name = real_name;
                     emit(TurboEvent::Started {
                         id: dl_id.clone(),
@@ -156,7 +156,6 @@ pub fn run_torrent_download<F>(
                         mode: "BitTorrent P2P".to_string(),
                     });
                 }
-            }
 
             if let Some(err) = stats.error {
                 emit(TurboEvent::Finished {

@@ -1974,6 +1974,10 @@
 
         <!-- Clean Right Workspace Actions -->
         <div class="nav-right-controls">
+            <button id="pluginsBtn" class="nav-btn" onclick="send({cmd:'OpenPanelSection', section:'plugins'})" title="ปลั๊กอินเสริม & Short Drama Studio">
+                <span>🧩</span>
+                <span id="pluginsBadge" class="util-badge" style="display:none;background:rgba(52,211,153,0.22);color:#34d399;">ON</span>
+            </button>
             <button id="gridBtn" class="nav-btn" onclick="send({cmd:'CycleTilingMode'})" title="สลับโหมดแบ่งหน้าจอ (Split View)">
                 <svg class="nv-ic"><use href="#nv-split"></use></svg>
                 <span id="gridBtnLabel">1 จอ</span>
@@ -2189,7 +2193,7 @@
         // =========================================================
         // IN-APP AUTO-UPDATER ENGINE (CHROME / BRAVE / ARC STYLE)
         // =========================================================
-        const CURRENT_VERSION = window.__NOVA_CURRENT_VERSION || 'v6.5.0';
+        const CURRENT_VERSION = window.__NOVA_CURRENT_VERSION || 'v6.5.1';
         let latestReleaseData = null;
 
         function getCurrentVersion() {
@@ -2556,6 +2560,16 @@ function switchWorkspaceUi(ws) {
             nova: `<svg class="brand-svg" viewBox="0 0 32 32" width="15" height="15"><defs><linearGradient id="npg2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#c084fc"/></linearGradient></defs><circle cx="16" cy="16" r="11" fill="url(#npg2)"/><circle cx="16" cy="16" r="14" fill="none" stroke="#fbbf24" stroke-width="1.8"/></svg>`
         };
 
+        window.__novaFavFallback = function(img) {
+            if (!img) return;
+            img.onerror = null;
+            try {
+                img.replaceWith(document.createRange().createContextualFragment(FAV_SVGS.globe));
+            } catch (e) {
+                img.style.display = 'none';
+            }
+        };
+
         function getFaviconHtml(url, title) {
             const raw = (url || '').toLowerCase();
             const t = (title || '').toLowerCase();
@@ -2590,7 +2604,7 @@ function switchWorkspaceUi(ws) {
                 if (!domain.startsWith('http://') && !domain.startsWith('https://')) domain = 'https://' + domain;
                 const host = new URL(domain).hostname;
                 if (host && host.includes('.')) {
-                    return `<img src="https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(host)}" class="tab-fav-img" onerror="this.onerror=null; this.replaceWith(document.createRange().createContextualFragment(\`${FAV_SVGS.globe}\`));" />`;
+                    return `<img src="https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(host)}" class="tab-fav-img" onerror="window.__novaFavFallback(this)" />`;
                 }
             } catch(e) {}
 
@@ -2771,6 +2785,12 @@ function switchWorkspaceUi(ws) {
             if (document.activeElement !== urlInput) urlInput.value = state.activeUrl || '';
 
             document.getElementById('blkCount').textContent = state.blockedCount || 0;
+            const pluginsBadgeEl = document.getElementById('pluginsBadge');
+            if (pluginsBadgeEl) {
+                const enabledCount = Array.isArray(state.plugins) ? state.plugins.filter(p => p.enabled).length : 0;
+                pluginsBadgeEl.style.display = enabledCount > 0 ? 'inline-flex' : 'none';
+                pluginsBadgeEl.textContent = enabledCount;
+            }
             // กติกา "จอเงียบ": badge ตัวเลขแสดงเมื่อมีรายการเท่านั้น
             const histBadgeEl = document.getElementById('histBadge');
             histBadgeEl.textContent = state.historyCount || 0;
@@ -2898,6 +2918,7 @@ function switchWorkspaceUi(ws) {
             { icon: '<svg class="nv-ic"><use href="#nv-work"></use></svg>', title: 'สลับไปพื้นที่ทำงาน: ทำงาน', shortcut: '', action: () => switchWorkspaceUi('work') },
             { icon: '<svg class="nv-ic"><use href="#nv-spark"></use></svg>', title: 'สลับไปพื้นที่ทำงาน: AI Lab', shortcut: '', action: () => switchWorkspaceUi('ai') },
             { icon: '<svg class="nv-ic"><use href="#nv-restore"></use></svg>', title: 'เปิด/ปิด แถบข้าง AI และประวัติ', shortcut: '', action: () => send({ cmd: 'ToggleSidePanel' }) },
+            { icon: '<span style="font-size:14px;">🧩</span>', title: 'เปิดปลั๊กอินเสริม & Short Drama Studio', shortcut: '', action: () => send({ cmd: 'OpenPanelSection', section: 'plugins' }) },
             { icon: '<svg class="nv-ic"><use href="#nv-layout"></use></svg>', title: 'เปิด/ปิด โหมดไร้ขอบ (Zen Mode)', shortcut: '', action: () => send({ cmd: 'ToggleZenMode' }) }
         ];
 
